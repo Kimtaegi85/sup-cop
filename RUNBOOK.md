@@ -22,27 +22,26 @@
 5. 전원 옵션: 절전/화면 끄기 사용 안 함. 자동 로그인 ON
 6. 패널에서 배송지·카드 저장, 휴대폰 트리거 토큰 입력·저장
 
-## 미국 스토어 (분할 라우팅)
+## 미국 스토어 (격리 미니 Chrome 권장 · 시스템 프록시 불필요)
 
-KR과 US를 동시에 켜두려면 PAC을 쓴다. **VPN은 끈다**(PAC이 우선이라 같이 켜면 무의미).
+macOS/Windows **시스템 전체 PAC**은 원격 PAC 재조회 지연·AdGuard 충돌 시 전체 인터넷이 멈추는 문제가 있다.
+대신 **전용 격리 미니 Chrome(`~/.sup-cop-chrome`)**을 인메모리 `data:` PAC 으로 띄우면:
+- OS 전체 인터넷·다른 브라우저·앱 영향 **0%** (시스템 Wi-Fi 프록시는 **꺼둠** 유지)
+- `us.supreme.com` · `us-production.myshopify.com` 만 검증된 US 프록시 경유, **`paypal.com` 포함 나머지 100% 직결(DIRECT)**
+- AdGuard·자동화(CDP) 간섭 없는 공식 Google Chrome 이라 PayPal 인간 증명 슬라이더 플래그 회피
 
-- **Windows**:
-```powershell
-$k="HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
-Set-ItemProperty $k AutoConfigURL "https://raw.githubusercontent.com/Kimtaegi85/sup-cop/main/cop-split.pac"
-Set-ItemProperty $k ProxyEnable 0
-```
-- **macOS (Wi-Fi)**:
 ```bash
-networksetup -setautoproxyurl "Wi-Fi" "https://raw.githubusercontent.com/Kimtaegi85/sup-cop/main/cop-split.pac"
-networksetup -setautoproxystate "Wi-Fi" on
-# 해제: networksetup -setautoproxystate "Wi-Fi" off
+# macOS / Windows 공용 (실행 전 프록시 자동 실측, 죽었으면 --scan 자동 폴백)
+node scripts/launch-us-chrome.mjs
+# macOS Finder 더블클릭: scripts/launch-us-chrome.command
+# 유료/수동 프록시 지정 시:
+COP_US_PROXY="1.2.3.4:8080" node scripts/launch-us-chrome.mjs
 ```
 
-- `cop-split.pac`은 `us.supreme.com`·`us-production.myshopify.com`만 프록시로 보내고 나머지는 직결.
+- **최초 1회만**: 미니 Chrome 에 Tampermonkey 설치 → `chrome://extensions` → `Allow User Scripts` ON → 두 `.user.js` 설치 → 함께 열린 일반 탭 `paypal.com/signin` 에서 먼저 PayPal 로그인해 둔 뒤 대시보드 `PayPal 세션 확인` 클릭.
 - **드랍 30~60분 전 필수 점검**: `node scripts/check-us-proxy.mjs` (Keep-Alive `/pages/shop` + `/cart.js` + `/checkout` 302 실측). 죽었으면 `node scripts/check-us-proxy.mjs --scan` 으로 즉시 새 후보 탐색.
-- 2026-12-01 실측 후보: `137.31.55.10:9443` / `137.31.55.11:9443` (CA/San Jose, Zscaler `hosting:false`, Keep-Alive `/pages/shop` 393~398ms, jitter 2~6ms, `/cart.js` 215ms, `/checkout` 302 정상). 단, 공개 프록시는 드랍 직전 막힐 수 있으니 반드시 사전 점검 + 백업 VPN 준비.
-- 해제 (Windows): `Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" AutoConfigURL`
+- 2026-12-01 실측 후보: `137.31.55.10:9443` / `137.31.55.11:9443` (CA/San Jose, Zscaler `hosting:false`, Keep-Alive `/pages/shop` 393~401ms, jitter 2~6ms, `/cart.js` 215ms, `/checkout` 302 정상).
+- *(시스템 PAC을 쓸 경우에만)* macOS 해제: `networksetup -setautoproxystate "Wi-Fi" off` / Windows 해제: `Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" AutoConfigURL`
 
 ## 드랍 절차 (매주 목요일)
 
