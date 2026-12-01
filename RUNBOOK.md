@@ -63,13 +63,14 @@ COP_US_PROXY="1.2.3.4:8080" node scripts/launch-us-chrome.mjs
 
 ## 드랍 목록 수집 & EU 실측 자동 타깃 반영
 
-- **GitHub Actions 매시간 자동 수집** (`.github/workflows/droplist.yml` → `scripts/fetch-droplist.mjs` → `droplist.json`):
-  - `drops.gg` 주차 드랍리스트와 함께 **SupremeCommunity EU 품절 시간 페이지**(`/season/fall-winter2026/times/eu/`)에서 직전 EU 드랍의 **정확한 Shopify 상품명·색상·품절속도(`euDrop`)**를 자동으로 수집한다.
-  - EU 드랍은 목요일 20:00 KST(US보다 5시간 먼저)에 열리므로, 목요일 20:17 KST 전후로 `droplist.json` 에 당일 EU 실명이 자동 커밋된다.
+- **Mac `launchd` 자동 수집 (주거지 IP, Cloudflare 403 없음)**:
+  - SupremeCommunity 는 GitHub Actions / `r.jina.ai` 같은 데이터센터 IP 를 Cloudflare 403 으로 차단한다.
+  - 대신 Mac 의 LaunchAgent(`~/Library/LaunchAgents/com.taeki.sup-cop-eu-sync.plist`)가 매주 **목요일 20:10 / 20:20 / 20:35 / 21:00 / 22:00 / 23:30 KST**(절전 후 깨어날 때도 미실행분 자동 실행)에 `scripts/sync-eu-and-push.sh` 를 실행한다.
+  - 주거지 IP 에서 `node scripts/fetch-droplist.mjs` 를 돌려 `drops.gg` + SupremeCommunity EU 실측(`euDrop`: 정확한 Shopify 상품명·색상·품절속도)을 `droplist.json` 에 쓰고 변경 시 자동 커밋·푸시한다. 수동 즉시 실행: `bash scripts/sync-eu-and-push.sh`.
+- **GitHub Actions 보조 수집**: `.github/workflows/droplist.yml` 은 매시간 `drops.gg` 주차 목록을 갱신하며, 기존 `euDrop` 을 보존한다.
 - **대시보드 자동 1순위 반영 (`당일 EU 실명 자동 반영`)**:
-  - 패널을 열거나 US 마켓 전환 / `Pre-Sync` / `ARM` 시, `droplist.json` 의 `euDrop` 이 **당일(EU 드랍 기준 -12h ~ +30h)** 데이터면 내 US 타깃과 매칭되는 공식 EU 상품명+색상을 **1순위 줄로 자동 추가**한다(기존 폴백 키워드 줄은 지우지 않고 유지; 지난주 구데이터는 절대 자동 추가 안 함).
-  - GitHub Actions 크론이 늦으면 대시보드 **`EU 갱신`** 버튼으로 `r.jina.ai` 경유 SupremeCommunity EU 를 즉시 직접 당겨올 수 있다.
-- **drops.gg 목록 직접 갱신**: 패널의 **목록 직접 갱신** 버튼이 drops.gg 를 r.jina.ai 경유로 읽어 온다 (CORS 우회, 토큰 불필요). 결과는 localStorage 에 캐시되고 24시간 넘으면 자동 갱신된다.
+  - 패널을 열거나 US 마켓 전환 / `Pre-Sync` / `ARM` 시 `raw.githubusercontent.com` 에서 최신 `droplist.json` 을 즉시 읽어 온다(Pages 배포 대기 없음).
+  - `euDrop` 이 **당일(EU 드랍 기준 -12h ~ +30h)** 데이터면 내 US 타깃과 매칭되는 공식 EU 상품명+색상을 **1순위 줄로 자동 추가**한다(기존 폴백 키워드 줄 유지; 지난주 구데이터는 절대 자동 추가 안 함).
 - 목록은 표시·사전 실명 보강용이다. 실전 감지는 스크립트가 `/pages/shop` 을 직접 폴링하므로 목록이 낡아도 기존 폴백 키워드로 드랍 자체는 정상 작동한다.
 
 ## 결제수단

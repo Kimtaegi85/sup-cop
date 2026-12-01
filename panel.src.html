@@ -390,14 +390,15 @@
                 <input id="chkAutoEu" type="checkbox" checked style="width:auto;margin:0"> 당일 EU 실명 자동 반영
               </label>
               <button id="btnEuSyncNow" class="xs primary" title="현재 타깃에 오늘 EU 실측 상품명·색상 1순위 추가">실명 반영</button>
-              <button id="btnEuRefresh" class="xs" title="droplist.json 및 SupremeCommunity EU 갱신">EU 갱신</button>
+              <button id="btnEuRefresh" class="xs" title="GitHub 최신 droplist.json 에서 EU 실측 즉시 새로고침">EU 갱신</button>
+              <button id="btnEuOpen" class="xs" title="SupremeCommunity EU 품절 시간 페이지 직접 열기">EU 원문 ↗</button>
             </div>
           </div>
           <div class="row" style="margin:0 0 8px">
             <input id="euFilter" data-no-mijeong="1" placeholder="EU 실측 검색 (예: box logo, white, virgil…)" style="flex:1">
           </div>
           <div id="euDropList" style="max-height:190px;overflow:auto;display:flex;flex-direction:column;gap:5px"></div>
-          <p class="muted" id="euDropNote" style="margin:7px 0 0;font-size:11px">목요일 20:00 KST EU 드랍 후 GitHub Actions 가 정확한 Shopify 상품명·색상·품절속도를 자동 수집해 US 드랍(금 01:00) 전에 반영합니다.</p>
+          <p class="muted" id="euDropNote" style="margin:7px 0 0;font-size:11px">목요일 20:00 KST EU 드랍 후 Mac 자동수집(launchd)이 정확한 Shopify 상품명·색상·품절속도를 GitHub 에 푸시해 US 드랍(금 01:00) 전에 자동 반영합니다.</p>
         </section>
 
         <section>
@@ -1660,33 +1661,18 @@ function syncEuTargets(opts){
   return adds.length;
 }
 
-async function fetchEuDropDirect(){
-  const idxHtml = await jinaGet("https://www.supremecommunity.com/season/fall-winter2026/times/eu/");
-  const dates = [...new Set([...idxHtml.matchAll(/\/season\/fall-winter2026\/times\/eu\/(\d{4}-\d{2}-\d{2})\//g)].map((m) => m[1]))].sort().reverse();
-  if (!dates.length) throw new Error("EU 날짜 링크 없음");
-  const latest = dates[0];
-  const detHtml = await jinaGet("https://www.supremecommunity.com/season/fall-winter2026/times/eu/" + latest + "/");
-  const chunks = detHtml.split('<div class="st-row"').slice(1);
-  const byKey = new Map();
-  for (const ch of chunks) {
-    const seg = ch.slice(0, 2200);
-    const nameM = seg.match(/<span class="st-row-name">([^<]+)<\/span>/);
-    if (!nameM) continue;
-    const name = nameM[1].replace(/&amp;/g, "&").replace(/&#39;|&#x27;/g, "'").replace(/&reg;/g, "®").replace(/&trade;/g, "™").replace(/\s+/g, " ").trim();
-    const metaM = seg.match(/<span class="st-row-meta">[\s\S]*?<span>([^<]*)<\/span>[\s\S]*?<span>([^<]*)<\/span>/);
-    const color = metaM ? metaM[1].replace(/&amp;/g, "&").trim() : "";
-    const timeM = seg.match(/<span class="time-badge[^"]*">([^<]+)<\/span>/);
-    const time = timeM ? timeM[1].trim() : "";
-    const mm = time.match(/(\d+)\s*m/i), ss = time.match(/(\d+)\s*s/i);
-    const sec = (mm ? +mm[1] * 60 : 0) + (ss ? +ss[1] : 0) || 99999;
-    const key = name.toLowerCase() + "||" + color.toLowerCase();
-    let rec = byKey.get(key);
-    if (!rec) { rec = { name, color, fastest: time, fastestSec: sec, kw: kwOf(name + (color ? " " + color : "")) }; byKey.set(key, rec); }
-    if (sec < rec.fastestSec) { rec.fastestSec = sec; rec.fastest = time; }
+async function fetchLatestDroplistJson(){
+  const urls = [
+    "https://raw.githubusercontent.com/Kimtaegi85/sup-cop/main/droplist.json?t=" + Date.now(),
+    "droplist.json?t=" + Date.now(),
+  ];
+  for (const u of urls) {
+    try {
+      const r = await fetch(u, { cache: "no-store" });
+      if (r.ok) return await r.json();
+    } catch {}
   }
-  const items = [...byKey.values()].sort((a, b) => a.fastestSec - b.fastestSec);
-  if (!items.length) throw new Error("EU 항목 파싱 실패");
-  return { season: "fall-winter2026", date: latest, updated: new Date().toISOString(), source: "supremecommunity-eu direct", items };
+  return null;
 }
 
 async function loadDroplist(opts){
@@ -1698,12 +1684,8 @@ async function loadDroplist(opts){
   } else if (!cache) {
     emptyState();
   }
-  // droplist.json 은 항상 최신본을 확인해 GitHub Actions 의 시간별 EU 실측(euDrop) 갱신을 놓치지 않는다
-  let file = null;
-  try {
-    const r = await fetch("droplist.json?t=" + Date.now(), { cache: "no-store" });
-    if (r.ok) file = await r.json();
-  } catch {}
+  // raw.githubusercontent.com / droplist.json 은 항상 최신본을 확인해 EU 실측(euDrop) 갱신을 즉시 반영한다
+  const file = await fetchLatestDroplistJson();
   const best = [cache, file].filter(Boolean).sort((a, b) => Date.parse(b.updated || 0) - Date.parse(a.updated || 0))[0];
   const bestEu = [file?.euDrop, cache?.euDrop].filter(Boolean).sort((a, b) => Date.parse(b.updated || 0) - Date.parse(a.updated || 0))[0] || null;
   if (best && !force) {
@@ -2440,31 +2422,25 @@ document.getElementById("btnEuSyncNow").onclick = () => {
   const n = syncEuTargets({ onlyIfFresh: false });
   log(n ? "EU 실측 실명 " + n + "건 1순위 반영 완료" : "현재 타깃과 일치하는 추가 EU 실명 항목이 없습니다");
 };
+document.getElementById("btnEuOpen").onclick = () => {
+  window.open("https://www.supremecommunity.com/season/fall-winter2026/times/eu/", "_blank", "noopener,noreferrer");
+};
 document.getElementById("btnEuRefresh").onclick = async () => {
-  log("EU 실측 데이터 갱신 중…", "q");
-  try {
-    const r = await fetch("droplist.json?t=" + Date.now(), { cache: "no-store" });
-    if (r.ok) {
-      const j = await r.json();
-      if (j.euDrop && isEuDropFresh(j.euDrop.date)) {
-        renderEuDrop(j.euDrop);
-        const c = dropCacheGet() || j;
-        c.euDrop = j.euDrop; dropCacheSet(c);
-        if (document.getElementById("chkAutoEu")?.checked) syncEuTargets({ onlyIfFresh: true });
-        log("droplist.json 에서 오늘 EU 실측 로드 완료 (" + j.euDrop.date + ", " + j.euDrop.items.length + "개)", "q");
-        return;
-      }
-    }
-  } catch {}
-  try {
-    const eu = await fetchEuDropDirect();
-    renderEuDrop(eu);
-    const c = dropCacheGet() || { week: 0, items: [], updated: new Date().toISOString() };
-    c.euDrop = eu; dropCacheSet(c);
+  log("최신 EU 실측(GitHub droplist.json) 확인 중…", "q");
+  const j = await fetchLatestDroplistJson();
+  if (!j || !j.euDrop || !Array.isArray(j.euDrop.items) || !j.euDrop.items.length) {
+    log("droplist.json 에 EU 실측 데이터가 없습니다 (네트워크 확인)", "e");
+    return;
+  }
+  renderEuDrop(j.euDrop);
+  const c = dropCacheGet() || j;
+  c.euDrop = j.euDrop;
+  dropCacheSet(c);
+  if (isEuDropFresh(j.euDrop.date)) {
     if (document.getElementById("chkAutoEu")?.checked) syncEuTargets({ onlyIfFresh: true });
-    log("SupremeCommunity EU 직접 수신 완료 (" + eu.date + ", " + eu.items.length + "개)", "q");
-  } catch (e) {
-    log("EU 직접 수신 실패: " + e.message, "e");
+    log("오늘 EU 실측 로드 완료 (" + j.euDrop.date + ", " + j.euDrop.items.length + "개)", "q");
+  } else {
+    log("최신 저장본 로드됨 (직전 EU " + j.euDrop.date + ", " + j.euDrop.items.length + "개) — 목요일 20:10 KST 이후 Mac 자동수집으로 갱신됩니다");
   }
 };
 
