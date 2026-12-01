@@ -10,6 +10,8 @@
 // @match        https://checkout.shopify.com/*
 // @run-at       document-start
 // @grant        none
+// @updateURL    https://raw.githubusercontent.com/Kimtaegi85/sup-cop/main/dist/supreme-cop.latest.user.js
+// @downloadURL  https://raw.githubusercontent.com/Kimtaegi85/sup-cop/main/dist/supreme-cop.latest.user.js
 // ==/UserScript==
 
 /*

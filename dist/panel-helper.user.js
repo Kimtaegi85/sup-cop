@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         Sup-Cop panel: checkout as popup + 미정
+// @name         Sup-Cop panel: checkout as popup + 미정 + 새로고침 보존
 // @namespace    aside.supreme.cop
 // @version      2.8.0
 // @description  체크아웃 버튼을 팝업으로, 빈 칸은 미정으로 + PayPal 세션 수동 확인
@@ -9,6 +9,8 @@
 // @match        https://www.paypal.com/*
 // @run-at       document-start
 // @grant        none
+// @updateURL    https://raw.githubusercontent.com/Kimtaegi85/sup-cop/main/dist/panel-helper.user.js
+// @downloadURL  https://raw.githubusercontent.com/Kimtaegi85/sup-cop/main/dist/panel-helper.user.js
 // ==/UserScript==
 
 (() => {
