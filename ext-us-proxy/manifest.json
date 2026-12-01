@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Sup-Cop US Split Proxy",
+  "version": "1.0.0",
+  "description": "us.supreme.com / us-production.myshopify.com 만 인메모리 PAC 으로 US 프록시 라우팅 (나머지 100% DIRECT, OS 프록시 미사용)",
+  "permissions": ["proxy", "storage"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Sup-Cop US Split Proxy",
+    "default_popup": "popup.html"
+  }
+}
