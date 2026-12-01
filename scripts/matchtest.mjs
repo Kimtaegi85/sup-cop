@@ -15,6 +15,7 @@ const body = [
   grab(src, /\/\* catalog-parse \*\/[\s\S]*?\n  \}\n/, "parseShopCatalog"),
   grab(src, /  function extractHandles\(text\) \{[\s\S]*?\n  \}\n/, "extractHandles"),
   grab(src, /\/\* restock-diff \*\/[\s\S]*?\n  \}\n/, "collectCandidates"),
+  grab(src, /\/\* baseline-update \*\/[\s\S]*?\n  \}\n/, "updateBaselineAfterPoll"),
   grab(src, /\/\* match-helpers \*\/[\s\S]*?function matchTarget\(title, handle, color\) \{[\s\S]*?\n  \}\n/, "matchTarget"),
   grab(src, /\/\* target-parse \*\/[\s\S]*?\n  \}\n/, "parseTargetLine"),
   grab(src, /\/\* norm-size \*\/[\s\S]*?\n  \}\n/, "normSize"),
@@ -22,7 +23,7 @@ const body = [
   grab(src, /  function pickCatalogHits\(products\) \{[\s\S]*?\n  \}\n/, "pickCatalogHits"),
 ].join("\n");
 
-const mk = (CFG) => new Function("CFG", body + "\nreturn { parseShopCatalog, collectCandidates, parseTargetLine, matchTarget, chooseVariant, pickCatalogHits };")(CFG);
+const mk = (CFG) => new Function("CFG", body + "\nreturn { parseShopCatalog, collectCandidates, updateBaselineAfterPoll, parseTargetLine, matchTarget, chooseVariant, pickCatalogHits, normSize };")(CFG);
 
 const CFG = { targets: [
   { kw: ["box", "logo"], handles: ["h-black"], sizes: ["L"], exclude: [], anySize: false },
@@ -121,4 +122,73 @@ assert.equal(freshProds.length, 0);
 assert.equal(restockProds.length, 1);
 assert.deepEqual(restockProds[0].variants.map((v) => v.id), ["v-S"]);
 
-console.log("matchTarget + pickCatalogHits + parseShopCatalog + restock-diff ok");
+// 9. P0 #2: 422 OOS 실패 시 미시도 사이즈(XL) 및 백업 컬러(같은 style)가 기준선에 오염되지 않고 다음 폴링에서 즉시 시도됨
+{
+  // 9a. 단일 컬러웨이: r-L 422 OOS -> 다음 폴링에서 미시도 r-XL 즉시 선택
+  const mk4a = mk({ targets: [
+    { kw: ["box", "logo", "red"], handles: [], sizes: ["L", "XL"], exclude: [], anySize: false },
+  ]});
+  const snapA = {
+    hasCatalog: true,
+    handles: ["bogo-red"],
+    products: [
+      { handle: "bogo-red", title: "Box Logo Hooded Sweatshirt", color: "Red", style: "SW1", available: true,
+        variants: [{ id: "r-L", title: "Large", available: true }, { id: "r-XL", title: "XLarge", available: true }] },
+    ],
+  };
+  const sSeenA = new Set(), sAvailA = new Map();
+  const candA1 = mk4a.collectCandidates(snapA.products, sSeenA, sAvailA);
+  const listA1 = candA1.freshProds.concat(candA1.restockProds);
+  const winsA1 = mk4a.pickCatalogHits(listA1);
+  assert.equal(winsA1[0].pick.id, "r-L");
+  mk4a.updateBaselineAfterPoll(snapA, listA1, winsA1, { added: 0, oosIds: new Set(["r-L"]), retryIds: new Set() }, sSeenA, sAvailA, (p) => !!mk4a.matchTarget(p.title, p.handle, p.color));
+  assert.equal(sAvailA.get("bogo-red").has("r-L"), true);
+  assert.equal(sAvailA.get("bogo-red").has("r-XL"), false, "미시도 XL 은 오염 금지");
+  const candA2 = mk4a.collectCandidates(snapA.products, sSeenA, sAvailA);
+  const winsA2 = mk4a.pickCatalogHits(candA2.freshProds.concat(candA2.restockProds));
+  assert.equal(winsA2.length, 1);
+  assert.equal(winsA2[0].pick.id, "r-XL");
+
+  // 9b. 동일 style 멀티 컬러웨이: bogo-red(L) 422 OOS 후 백업 컬러 bogo-blk 와 남은 r-XL 모두 순차 시도 가능
+  const mk4 = mk({ targets: [
+    { kw: ["box", "logo"], handles: [], sizes: ["L", "XL"], exclude: [], anySize: false },
+  ]});
+  const snap = {
+    hasCatalog: true,
+    handles: ["bogo-red", "bogo-blk"],
+    products: [
+      { handle: "bogo-red", title: "Box Logo Hooded Sweatshirt", color: "Red", style: "SW1", available: true,
+        variants: [{ id: "r-L", title: "Large", available: true }, { id: "r-XL", title: "XLarge", available: true }] },
+      { handle: "bogo-blk", title: "Box Logo Hooded Sweatshirt", color: "Black", style: "SW1", available: true,
+        variants: [{ id: "b-L", title: "Large", available: true }] },
+    ],
+  };
+  const sSeen = new Set(), sAvail = new Map();
+  const c1 = mk4.collectCandidates(snap.products, sSeen, sAvail);
+  const cand1 = c1.freshProds.concat(c1.restockProds);
+  const wins1 = mk4.pickCatalogHits(cand1);
+  assert.equal(wins1[0].pick.id, "r-L");
+  mk4.updateBaselineAfterPoll(snap, cand1, wins1, { added: 0, oosIds: new Set(["r-L"]), retryIds: new Set() }, sSeen, sAvail, (p) => !!mk4.matchTarget(p.title, p.handle, p.color));
+  assert.equal(sSeen.has("bogo-blk"), false, "미시도 백업 컬러는 오염 금지");
+
+  const c2 = mk4.collectCandidates(snap.products, sSeen, sAvail);
+  const cand2 = c2.freshProds.concat(c2.restockProds);
+  const wins2 = mk4.pickCatalogHits(cand2);
+  assert.equal(wins2.length, 1);
+  assert.equal(wins2[0].pick.id, "b-L");
+
+  mk4.updateBaselineAfterPoll(snap, cand2, wins2, { added: 0, oosIds: new Set(["b-L"]), retryIds: new Set() }, sSeen, sAvail, (p) => !!mk4.matchTarget(p.title, p.handle, p.color));
+  const c3 = mk4.collectCandidates(snap.products, sSeen, sAvail);
+  const wins3 = mk4.pickCatalogHits(c3.freshProds.concat(c3.restockProds));
+  assert.equal(wins3.length, 1);
+  assert.equal(wins3[0].pick.id, "r-XL");
+}
+
+// 10. normSize O/S & Default Title
+{
+  const { normSize } = mk(CFG);
+  assert.equal(normSize("O/S"), "os");
+  assert.equal(normSize("Default Title"), "os");
+}
+
+console.log("matchTarget + pickCatalogHits + parseShopCatalog + restock-diff + oos-fallback ok");

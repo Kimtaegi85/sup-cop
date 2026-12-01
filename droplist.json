@@ -2,7 +2,7 @@
  "season": "fw26",
  "week": 16,
  "upcoming": false,
- "updated": "2026-12-01T12:08:05.533Z",
+ "updated": "2026-12-01T12:43:40.333Z",
  "source": "drops.gg",
  "items": [
   {
@@ -119,7 +119,7 @@
  "euDrop": {
   "season": "fall-winter2026",
   "date": "2026-11-27",
-  "updated": "2026-12-01T12:08:05.531Z",
+  "updated": "2026-12-01T12:43:40.329Z",
   "source": "supremecommunity-eu",
   "items": [
    {
@@ -150,7 +150,7 @@
       "time": "3m 22s"
      }
     ],
-    "kw": "supreme/the|north|face|bones|hooded|fleece|jacket|purple"
+    "kw": "supreme|the|north|face|bones|hooded|fleece|jacket|purple"
    },
    {
     "name": "Supreme®/The North Face® Bones Hooded Fleece Jacket",
@@ -180,7 +180,7 @@
       "time": "2m 6s"
      }
     ],
-    "kw": "supreme/the|north|face|bones|hooded|fleece|jacket|woodland|camo"
+    "kw": "supreme|the|north|face|bones|hooded|fleece|jacket|woodland|camo"
    },
    {
     "name": "Supreme®/The North Face® Bones Mountain Jacket",
@@ -202,7 +202,7 @@
       "time": "3m 36s"
      }
     ],
-    "kw": "supreme/the|north|face|bones|mountain|jacket|yellow"
+    "kw": "supreme|the|north|face|bones|mountain|jacket|yellow"
    },
    {
     "name": "Supreme®/The North Face® Bones Mountain Jacket",
@@ -232,7 +232,7 @@
       "time": "4m 1s"
      }
     ],
-    "kw": "supreme/the|north|face|bones|mountain|jacket|blue"
+    "kw": "supreme|the|north|face|bones|mountain|jacket|blue"
    },
    {
     "name": "Supreme®/The North Face® Bones Mountain Jacket",
@@ -246,7 +246,7 @@
       "time": "1m 11s"
      }
     ],
-    "kw": "supreme/the|north|face|bones|mountain|jacket|black"
+    "kw": "supreme|the|north|face|bones|mountain|jacket|black"
    },
    {
     "name": "Supreme®/The North Face® Bones Hooded Fleece Jacket",
@@ -276,7 +276,7 @@
       "time": "4m 10s"
      }
     ],
-    "kw": "supreme/the|north|face|bones|hooded|fleece|jacket|black"
+    "kw": "supreme|the|north|face|bones|hooded|fleece|jacket|black"
    },
    {
     "name": "Supreme®/The North Face® Bones Etip™ Gloves",
@@ -302,7 +302,7 @@
       "time": "2m 11s"
      }
     ],
-    "kw": "supreme/the|north|face|bones|etip|gloves|black"
+    "kw": "supreme|the|north|face|bones|etip|gloves|black"
    },
    {
     "name": "Supreme®/The North Face® Bones Mountain Pant",
@@ -320,7 +320,7 @@
       "time": "2m 31s"
      }
     ],
-    "kw": "supreme/the|north|face|bones|mountain|pant|yellow"
+    "kw": "supreme|the|north|face|bones|mountain|pant|yellow"
    },
    {
     "name": "Plaid Wool Suit",
@@ -362,7 +362,7 @@
       "time": "3m 31s"
      }
     ],
-    "kw": "supreme/the|north|face|bones|nuptse|jacket|yellow"
+    "kw": "supreme|the|north|face|bones|nuptse|jacket|yellow"
    },
    {
     "name": "Supreme®/The North Face® Bones Etip™ Gloves",
@@ -376,7 +376,7 @@
       "time": "4m 17s"
      }
     ],
-    "kw": "supreme/the|north|face|bones|etip|gloves|red"
+    "kw": "supreme|the|north|face|bones|etip|gloves|red"
    },
    {
     "name": "Supreme®/The North Face® Bones Etip™ Gloves",
@@ -398,7 +398,7 @@
       "time": "4m 57s"
      }
     ],
-    "kw": "supreme/the|north|face|bones|etip|gloves|yellow"
+    "kw": "supreme|the|north|face|bones|etip|gloves|yellow"
    },
    {
     "name": "Supreme®/The North Face® Bones Lightweight Balaclava",
@@ -412,7 +412,7 @@
       "time": "4m 28s"
      }
     ],
-    "kw": "supreme/the|north|face|bones|lightweight|balaclava|black"
+    "kw": "supreme|the|north|face|bones|lightweight|balaclava|black"
    },
    {
     "name": "Supreme®/The North Face® Bones Nuptse Jacket",
@@ -426,7 +426,7 @@
       "time": "4m 32s"
      }
     ],
-    "kw": "supreme/the|north|face|bones|nuptse|jacket|black"
+    "kw": "supreme|the|north|face|bones|nuptse|jacket|black"
    },
    {
     "name": "New Era® Rhinestone Big Logo Beanie",

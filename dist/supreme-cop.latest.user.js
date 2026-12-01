@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Supreme Drop Cop (KR/US)
 // @namespace    aside.supreme.cop
-// @version      4.9.0
+// @version      4.9.1
 // @description  슈프림 드랍 감지 -> 사이즈 선택 -> 카트 담기 -> 체크아웃 자동입력 (KR Global-e / US Shopify)
 // @match        https://shop.supreme.com/*
 // @match        https://us.supreme.com/*
@@ -125,6 +125,8 @@
     busy: false,
     syncOnly: false,
     preflightBusy: false,
+    armGen: 0,
+    armedFromPanel: false,
     seen: new Set(),
     availSeen: new Map(), // handle -> Set(variantId) 기준선 시점 재고
     queue: 0,
@@ -135,6 +137,23 @@
     cdTimer: null,
     logLines: [],
   };
+  const BOOT_TS = Date.now();
+
+  function fetchTimeout(url, opts, ms) {
+    const t = ms || 7000;
+    const o = opts ? Object.assign({}, opts) : {};
+    if (!o.signal && typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+      o.signal = AbortSignal.timeout(t);
+      return fetch(url, o);
+    }
+    if (!o.signal && typeof AbortController !== "undefined") {
+      const c = new AbortController();
+      const id = setTimeout(() => c.abort(), t);
+      o.signal = c.signal;
+      return fetch(url, o).finally(() => clearTimeout(id));
+    }
+    return fetch(url, o);
+  }
 
   /* ---------------- 유틸 ---------------- */
 
@@ -243,7 +262,7 @@
   async function readCatalog() {
     let res;
     try {
-      res = await fetch("/pages/shop", { cache: "no-store" });
+      res = await fetchTimeout("/pages/shop", { cache: "no-store" }, 7000);
     } catch (e) {
       return { hasCatalog: false, products: [], handles: [], queued: false, error: String(e) };
     }
@@ -300,11 +319,60 @@
     return { freshProds, restockProds };
   }
 
+  /* baseline-update */
+  function updateBaselineAfterPoll(r, candidates, wins, res, seen, availSeen, matchesFn) {
+    if (!res || res.added !== 0 || !wins || !wins.length) {
+      for (const h of r.handles) seen.add(h);
+      if (r.hasCatalog) {
+        const skip = res && res.retryIds;
+        for (const p of r.products) {
+          const av = new Set();
+          for (const v of p.variants) {
+            if (v.available && !(skip && skip.has(v.id))) av.add(v.id);
+          }
+          availSeen.set(p.handle, av);
+        }
+      }
+      return;
+    }
+    // added === 0 (422 OOS 또는 일시 실패): 시도했던 OOS variant 만 기록하고,
+    // 같은 상품의 미시도 사이즈(L 실패 후 XL)나 같은 style 의 백업 컬러는 다음 폴링에서 즉시 시도할 수 있게 보존한다.
+    const candSet = new Set((candidates || []).map((p) => p.handle));
+    const winHandles = new Set(wins.map((w) => w.h));
+    const oosIds = res.oosIds || new Set();
+    for (const p of r.products) {
+      if (!candSet.has(p.handle)) {
+        seen.add(p.handle);
+        const av = new Set();
+        for (const v of p.variants) { if (v.available) av.add(v.id); }
+        availSeen.set(p.handle, av);
+        continue;
+      }
+      if (winHandles.has(p.handle)) {
+        seen.add(p.handle);
+        const prevAv = availSeen.get(p.handle);
+        const nextAv = new Set(prevAv || []);
+        for (const v of p.variants) {
+          if (oosIds.has(v.id)) nextAv.add(v.id);
+        }
+        availSeen.set(p.handle, nextAv);
+        continue;
+      }
+      if (typeof matchesFn === "function" && !matchesFn(p)) {
+        seen.add(p.handle);
+        const av = new Set();
+        for (const v of p.variants) { if (v.available) av.add(v.id); }
+        availSeen.set(p.handle, av);
+      }
+    }
+  }
+
   async function pollOnce() {
     if (!STATE.armed || STATE.busy) return;
     if (Date.now() < STATE.queueUntil) return;
 
     const r = await readCatalog();
+    if (!STATE.armed) return;
     if (r.queued) {
       STATE.queue += 1;
       const back = Math.min(4000, 400 * Math.pow(1.7, STATE.queue));
@@ -333,17 +401,17 @@
     if (r.hasCatalog) {
       const { freshProds, restockProds } = collectCandidates(r.products, STATE.seen, STATE.availSeen);
       const candidates = freshProds.concat(restockProds);
-      let retryIds = null;
+      let wins = [];
+      let execRes = null;
       if (candidates.length) {
-        const wins = pickCatalogHits(candidates);
+        wins = pickCatalogHits(candidates);
         if (wins.length) {
           log(`타깃 ${wins.length}개 매칭 (신규 ${freshProds.length} / 재입고 ${restockProds.length})`, "ok");
           tgSend(`[${MARKET}] 타깃 ${wins.length}개 매칭: ` + wins.map((w) => `${w.title}(${w.color || "-"}) ${w.pick.title}`).join(", "));
           beep(2);
           STATE.busy = true;
           try {
-            const res = await executeWins(wins);
-            retryIds = res && res.retryIds && res.retryIds.size ? res.retryIds : null;
+            execRes = await executeWins(wins);
           } finally {
             STATE.busy = false;
           }
@@ -351,32 +419,42 @@
           log(`신규 ${freshProds.length}개 감지 — 타깃 불일치/품절`, "warn");
         }
       }
-      recordBaseline(r, retryIds);
+      updateBaselineAfterPoll(r, candidates, wins, execRes, STATE.seen, STATE.availSeen, (p) => !!matchTarget(p.title, p.handle, p.color));
       return;
     }
 
     // Fallback: products-json 없을 때만 핸들 diff -> /products/*
     const fresh = r.handles.filter((h) => !STATE.seen.has(h));
+    let retryHandles = null;
     if (fresh.length) {
       log(`신규 상품 ${fresh.length}개 감지 (fallback)`, "ok");
       beep(2);
       STATE.busy = true;
       try {
-        await handleNewFallback(fresh);
+        const fbRes = await handleNewFallback(fresh);
+        retryHandles = fbRes && fbRes.retryHandles ? fbRes.retryHandles : null;
       } finally {
         STATE.busy = false;
       }
     }
-    for (const h of r.handles) STATE.seen.add(h);
+    for (const h of r.handles) {
+      if (!retryHandles || !retryHandles.has(h)) STATE.seen.add(h);
+    }
   }
 
   /* poll-delay */
   function nextPollDelay(now) {
-    const preDrop = !!(CFG.rampAtMs && now < CFG.rampAtMs);
+    let ramp = CFG.rampAtMs;
+    if ((!ramp || ramp < now - 3600e3) && typeof nextDropUtc === "function") {
+      const drop = nextDropUtc();
+      const rem = drop - now;
+      if (drop > 0 && rem > 15000 && rem <= 3 * 3600e3) ramp = drop - 15000;
+    }
+    const preDrop = !!(ramp && now < ramp);
     if (preDrop) {
       const wait = jit(CFG.pollMs ?? 8000);
       // T-15초 전환 시점을 넘겨서 늦잠 자지 않도록 정확히 rampAtMs 에 맞춰 깨어난다
-      return Math.max(50, Math.min(wait, CFG.rampAtMs - now));
+      return Math.max(50, Math.min(wait, ramp - now));
     }
     return Math.max(150, jit(CFG.pollFastMs ?? 900));
   }
@@ -460,7 +538,7 @@
     if (x === "small" || x === "s") return "s";
     if (x === "medium" || x === "m") return "m";
     if (x === "large" || x === "l") return "l";
-    if (x === "onesize" || x === "os" || x === "n/a" || x === "na") return "os";
+    if (x === "onesize" || x === "os" || x === "o/s" || x === "defaulttitle" || x === "n/a" || x === "na") return "os";
     return x;
   }
 
@@ -544,39 +622,49 @@
     const ctrl = new AbortController();
     const tgHits = [];
     const hitTargets = new Set();
+    const retryHandles = new Set();
     let i = 0;
     const worker = async () => {
       while (i < queue.length && !ctrl.signal.aborted) {
         const h = queue[i++];
         try {
           const res = await fetch(`/products/${h}`, { cache: "no-store", signal: ctrl.signal });
-          if (!res.ok) continue;
+          if (!res.ok) { if (res.status === 429 || res.status >= 500) retryHandles.add(h); continue; }
           const html = await res.text();
-          if (looksQueued(res.status, html)) { log("상품페이지 큐 응답, 재시도 대기", "q"); await sleep(600); continue; }
+          if (looksQueued(res.status, html)) { log("상품페이지 큐 응답, 재시도 대기", "q"); retryHandles.add(h); await sleep(600); continue; }
           const title = (html.match(/<title>([^<]*?) - Shop/i) || [])[1] || "";
-          const tg = matchTarget(title, h);
+          const color = (html.match(/"color"\s*:\s*"([^"]+)"/) || [])[1] || "";
+          const tg = matchTarget(title, h, color);
           if (!tg || hitTargets.has(tg)) continue;
           const variants = parseVariants(html);
           const pick = chooseVariant(variants, tg);
           if (!pick) { log(`${title} : 원하는 사이즈 재고 없음`, "warn"); continue; }
           log(`매칭 ${title} / ${pick.title}`, "ok");
           hitTargets.add(tg);
-          tgHits.push({ h, title, color: "", pick, tg });
+          tgHits.push({ h, title, color, pick, tg });
           if (tgHits.length >= wantMax) { ctrl.abort(); return; }
-        } catch (e) {}
+        } catch (e) {
+          if (!ctrl.signal.aborted) retryHandles.add(h);
+        }
       }
     };
     await Promise.all([worker(), worker(), worker(), worker(), worker()]);
 
-    if (!tgHits.length) { log("매칭 결과 없음", "warn"); return; }
+    if (!tgHits.length) { log("매칭 결과 없음", "warn"); return { retryHandles }; }
     const wins = tgHits
       .sort((a, b) => CFG.targets.indexOf(a.tg) - CFG.targets.indexOf(b.tg))
       .slice(0, 3);
-    await executeWins(wins);
+    const res = await executeWins(wins);
+    if (res && res.retryIds && res.retryIds.size) {
+      for (const w of wins) {
+        if (res.retryIds.has(String(w.pick.id))) retryHandles.add(w.h);
+      }
+    }
+    return { retryHandles };
   }
 
   async function executeWins(wins) {
-    if (!wins.length) return { retryIds: null };
+    if (!wins.length) return { retryIds: null, oosIds: null, added: 0 };
     // preload 와 atcDelay 를 겹쳐 대기 (멀티 타깃이어도 1회만 대기)
     if (CFG.preload) {
       preloadPages(wins.map((w) => w.h));
@@ -585,10 +673,11 @@
     const atcWait = delayFor("atc") ? jit(delayFor("atc")) : 0;
     const totalWait = Math.max(preWait, atcWait);
     if (totalWait > 0) await sleep(totalWait);
-    if (!STATE.armed) { log("STOP됨 — 담기 취소", "warn"); return { retryIds: null }; }
+    if (!STATE.armed) { log("STOP됨 — 담기 취소", "warn"); return { retryIds: null, oosIds: null, added: 0 }; }
 
     let added = 0;
     const retryIds = new Set();
+    const oosIds = new Set();
     if (wins.length > 1) {
       const batch = await addBatchToCart(wins);
       if (batch === true) {
@@ -598,26 +687,28 @@
         for (const win of wins) {
           if (!STATE.armed) break;
           const res = await addToCart(win.pick.id, win.tg.qty || 1, added === 0);
-          if (res === "nav") { log("MCP 체크아웃으로 이동 — 폴링 종료", "q"); disarmQuiet(); return { retryIds: null }; }
+          if (res === "nav") { log("MCP 체크아웃으로 이동 — 폴링 종료", "q"); disarmQuiet(); return { retryIds: null, oosIds: null, added: 1 }; }
           if (res === "ok") added++;
           else if (res === "retry") retryIds.add(String(win.pick.id));
+          else if (res === "oos") oosIds.add(String(win.pick.id));
         }
       }
     } else {
       const win = wins[0];
       const res = await addToCart(win.pick.id, win.tg.qty || 1, true);
-      if (res === "nav") { log("MCP 체크아웃으로 이동 — 폴링 종료", "q"); disarmQuiet(); return { retryIds: null }; }
+      if (res === "nav") { log("MCP 체크아웃으로 이동 — 폴링 종료", "q"); disarmQuiet(); return { retryIds: null, oosIds: null, added: 1 }; }
       if (res === "ok") added++;
       else if (res === "retry") retryIds.add(String(win.pick.id));
+      else if (res === "oos") oosIds.add(String(win.pick.id));
     }
     if (!added) {
       if (retryIds.size) STATE.queueUntil = Date.now() + 1000;
-      return { retryIds };
+      return { retryIds, oosIds, added: 0 };
     }
-    if (!STATE.armed) { log("STOP됨 — 결제로 넘어가지 않음", "warn"); return { retryIds: null }; }
+    if (!STATE.armed) { log("STOP됨 — 결제로 넘어가지 않음", "warn"); return { retryIds: null, oosIds: null, added }; }
     disarmQuiet();
     await goCheckout();
-    return { retryIds: null };
+    return { retryIds: null, oosIds: null, added };
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -720,16 +811,21 @@
     if (CFG.profile && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(CFG.profile.email || "")) buyer.email = CFG.profile.email;
     if (CFG.profile && CFG.profile.phone) buyer.phone_number = CFG.profile.phone;
     const callCreate = async (cart) => {
-      const r = await fetch(MCP_HOST, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          jsonrpc: "2.0", id: 1, method: "tools/call",
-          params: { name: "create_cart", arguments: { meta: { "ucp-agent": { profile: PROFILE } }, cart } },
-        }),
-      });
-      const j = await r.json();
-      return JSON.parse(j.result.content[0].text);
+      try {
+        const r = await fetchTimeout(MCP_HOST, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            jsonrpc: "2.0", id: 1, method: "tools/call",
+            params: { name: "create_cart", arguments: { meta: { "ucp-agent": { profile: PROFILE } }, cart } },
+          }),
+        }, 8000);
+        const j = await r.json().catch(() => null);
+        const raw = j && j.result && j.result.content && j.result.content[0] && j.result.content[0].text;
+        return raw ? JSON.parse(raw) : { messages: j && j.error ? [j.error] : ["HTTP " + r.status] };
+      } catch (e) {
+        return { messages: [e.message] };
+      }
     };
     try {
       log("MCP 우회 시도", "q");
@@ -780,18 +876,18 @@
       if (cfg.profile) CFG.profile = Object.assign(CFG.profile, cfg.profile);
       if (cfg.payment) CFG.payment = Object.assign(CFG.payment, cfg.payment);
       if (cfg.targets) CFG.targets = cfg.targets;
-      if (typeof cfg.pollMs === "number") CFG.pollMs = cfg.pollMs;
-      if (typeof cfg.pollFastMs === "number") CFG.pollFastMs = cfg.pollFastMs;
       if (typeof cfg.atcDelayMs === "number") CFG.atcDelayMs = cfg.atcDelayMs;
       if (typeof cfg.checkoutDelayMs === "number") CFG.checkoutDelayMs = cfg.checkoutDelayMs;
       if (typeof cfg.minSubmitMs === "number") CFG.minSubmitMs = cfg.minSubmitMs;
-      if (typeof cfg.rampAtMs === "number") CFG.rampAtMs = cfg.rampAtMs;
       if (typeof cfg.preload === "boolean") CFG.preload = cfg.preload;
       if (typeof cfg.preloadMs === "number") CFG.preloadMs = cfg.preloadMs;
       if (typeof cfg.atcDelayFastMs === "number") CFG.atcDelayFastMs = cfg.atcDelayFastMs;
       if (typeof cfg.checkoutDelayFastMs === "number") CFG.checkoutDelayFastMs = cfg.checkoutDelayFastMs;
       if (typeof cfg.jitter === "number") CFG.jitter = cfg.jitter;
       if (!isSyncOnly) {
+        if (typeof cfg.pollMs === "number") CFG.pollMs = cfg.pollMs;
+        if (typeof cfg.pollFastMs === "number") CFG.pollFastMs = cfg.pollFastMs;
+        if (typeof cfg.rampAtMs === "number") CFG.rampAtMs = cfg.rampAtMs;
         if (typeof cfg.autoSubmit === "boolean" && !isCheckoutRoute) CFG.autoSubmit = cfg.autoSubmit;
         if (typeof cfg.remote === "boolean") CFG.remote = cfg.remote;
         if (!isCheckoutRoute) CFG.standby = !!cfg.standby; // 일반 ARM 시 이전 localStorage 의 standby:true 잔류 방지
@@ -803,7 +899,7 @@
       if (isCheckoutRoute) {
         CFG.standby = prevStandby;
         CFG.autoSubmit = typeof cfg.autoSubmit === "boolean" ? cfg.autoSubmit : prevAuto;
-        if (location.pathname.startsWith("/cart/") && typeof cfg.autoSubmit === "boolean") {
+        if (typeof cfg.autoSubmit === "boolean") {
           try { sessionStorage.setItem("cop.onceAutoSubmit", cfg.autoSubmit ? "1" : "0"); } catch (e) {}
         }
       }
@@ -851,20 +947,46 @@
     }
   }
 
+  function isBlockedOrCheckoutRoute(path) {
+    return /^\/(cart(\/|$)|checkouts\/|checkpoint|challenge|throttle\/)/.test(path || location.pathname);
+  }
+
+  function isCatalogRoute(path) {
+    const p = path || location.pathname;
+    return p === "/pages/shop" || p.startsWith("/collections/") || p === "/";
+  }
+
   async function arm() {
     if (STATE.armed) return;
     STATE.armed = true;
+    const myArm = ++STATE.armGen;
     syncArmBtn();
     log("ARM — 감시 시작");
     beep(1);
-    if (CFG.clearCartOnArm && !/^\/(cart|checkouts)\//.test(location.pathname)) {
-      try { await fetch("/cart/clear.js", { method: "POST" }); } catch (e) {}
+    if ((!CFG.rampAtMs || CFG.rampAtMs < Date.now() - 3600e3) && typeof nextDropUtc === "function") {
+      const drop = nextDropUtc();
+      const rem = drop - Date.now();
+      if (drop > 0 && rem > 15000 && rem <= 3 * 3600e3) CFG.rampAtMs = drop - 15000;
     }
-    if (!STATE.armed) return;
+    if (CFG.clearCartOnArm && !isBlockedOrCheckoutRoute()) {
+      let cleared = false;
+      let lastSt = "err";
+      for (let t = 0; t < 2 && !cleared; t++) {
+        try {
+          const cr = await fetchTimeout("/cart/clear.js", { method: "POST" }, 7000);
+          if (cr.ok) cleared = true;
+          else lastSt = "HTTP " + cr.status;
+        } catch (e) {
+          lastSt = e.message;
+        }
+      }
+      if (!cleared) log(`장바구니 비우기 실패 (${lastSt}) — 계속 진행`, "warn");
+    }
+    if (!STATE.armed || myArm !== STATE.armGen) return;
     STATE.seen = new Set();
     STATE.availSeen = new Map();
     const r = await readCatalog(); // 전체 카탈로그를 기준선으로 (상품 + 재고 variant 기록)
-    if (!STATE.armed) return;
+    if (!STATE.armed || myArm !== STATE.armGen) return;
     if (r.queued) {
       STATE.calibrated = false;
       const wait = Math.max(1000, Math.min(15000, r.retryAfter || 0));
@@ -883,6 +1005,7 @@
 
   function disarmQuiet() {
     STATE.armed = false;
+    STATE.armGen += 1;
     stopPolling();
     syncArmBtn();
   }
@@ -893,28 +1016,35 @@
   }
 
   function autoArmLoop() {
-    if (!CFG.autoArm) return;
+    if (!CFG.autoArm || !isCatalogRoute() || isBlockedOrCheckoutRoute()) return;
+    const bodyTxt = document.body ? document.body.innerText.slice(0, 3000) : "";
+    if (looksQueued(200, bodyTxt)) return;
     const next = nextDropUtc();
     const at = next - CFG.leadMs;
     const ms = at - Date.now();
     if (ms <= 0 && ms > -3600e3) { log("드랍 시각 안 — 즉시 ARM"); arm(); return; }
     if (ms > 0 && ms < 25 * 3600e3) {
       log(`자동 ARM 예약: ${new Date(at).toLocaleString("ko-KR")}`);
-      setTimeout(() => { if (CFG.autoArm) arm(); }, ms);
+      setTimeout(() => {
+        if (CFG.autoArm && isCatalogRoute() && !isBlockedOrCheckoutRoute()) arm();
+      }, ms);
     }
   }
 
   // 다음 목요일 11:00 America/New_York
-  function nextDropUtc() {
+  /* next-drop-utc */
+  function nextDropUtc(nowMs) {
     const fmt = new Intl.DateTimeFormat("en-US", {
       timeZone: "America/New_York", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false,
     });
-    let t = Date.now();
-    for (let i = 0; i < 60 * 24 * 9; i++) {
+    let t = typeof nowMs === "number" ? nowMs : Date.now();
+    t -= t % 60000;
+    const end = t + 9 * 86400e3;
+    while (t < end) {
       const p = {};
       for (const part of fmt.formatToParts(new Date(t))) p[part.type] = part.value;
       if (p.weekday === "Thu" && p.hour === "11" && p.minute === "00") return t;
-      t += 60e3;
+      t += (p.weekday === "Thu" && (p.hour === "10" || p.hour === "11")) ? 60000 : 3600000;
     }
     return 0;
   }
@@ -924,22 +1054,31 @@
   let remoteTs = 0;
   let remoteEtag = "";
   let remoteBusy = false;
+  let remoteErrLogged = false;
 
   async function readState() {
     if (CFG.ghToken) {
       const headers = { authorization: "Bearer " + CFG.ghToken, accept: "application/vnd.github+json" };
       if (remoteEtag) headers["if-none-match"] = remoteEtag;
-      const r = await fetch(CFG.statePath, { cache: "no-store", headers });
-      if (r.status === 304) return null;
-      if (!r.ok) return null;
+      const r = await fetchTimeout(CFG.statePath, { cache: "no-store", headers }, 7000);
+      if (r.status === 304) { remoteErrLogged = false; return null; }
+      if (!r.ok) {
+        if (!remoteErrLogged) { remoteErrLogged = true; log(`원격 상태 읽기 실패 (HTTP ${r.status})`, "warn"); }
+        return null;
+      }
+      remoteErrLogged = false;
       const et = r.headers.get("etag");
       const j = await r.json();
       const parsed = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob((j.content || "").replace(/\n/g, "")), c => c.charCodeAt(0))));
       if (et) remoteEtag = et;
       return parsed;
     }
-    const r = await fetch(CFG.remoteUrl + "?t=" + Date.now(), { cache: "no-store" });
-    if (!r.ok) return null;
+    const r = await fetchTimeout(CFG.remoteUrl + "?t=" + Date.now(), { cache: "no-store" }, 7000);
+    if (!r.ok) {
+      if (!remoteErrLogged) { remoteErrLogged = true; log(`원격 상태 읽기 실패 (HTTP ${r.status})`, "warn"); }
+      return null;
+    }
+    remoteErrLogged = false;
     return await r.json();
   }
 
@@ -958,24 +1097,39 @@
     return st.market && st.market !== MARKET ? null : st;
   }
 
+  /* remote-eval */
+  function evalRemoteState(st, ctx) {
+    if (!st || typeof st.ts !== "number" || st.ts <= ctx.remoteTs) return "skip";
+    ctx.remoteTs = st.ts;
+    if (!ctx.primed) {
+      ctx.primed = true;
+      // 첫 읽기가 낡은 상태(>90s)이면 armed 여부와 무관하게 기준점만 잡고 기존 동작을 유지
+      if (ctx.now - st.ts > 90000) return "stale";
+      if (!st.arm && ctx.armed && ctx.armedFromPanel && st.ts < ctx.bootTs) return "stale";
+    }
+    if (st.arm && !ctx.armed) return "arm";
+    if (!st.arm && ctx.armed) return "disarm";
+    return "noop";
+  }
+
   function startRemoteWatch() {
-    let primed = false;
+    const rctx = { remoteTs, primed: false, armed: false, armedFromPanel: STATE.armedFromPanel, bootTs: BOOT_TS, now: 0 };
     setInterval(async () => {
       if (remoteBusy) return;
       remoteBusy = true;
       try {
         const st = myState(await readState());
-        if (!st || typeof st.ts !== "number" || st.ts <= remoteTs) return;
-        remoteTs = st.ts;
-        if (!primed) {
-          primed = true;
-          // 첫 읽기가 낡은 ARM 이면 기준점만 잡고 대기 유지 (며칠 전 ARM 으로 켜지는 것 방지)
-          if (!STATE.armed && Date.now() - st.ts > 90000) {
-            log("기존 ARM 은 낡음 → 대기 유지");
-            return;
-          }
+        rctx.remoteTs = remoteTs;
+        rctx.armed = STATE.armed;
+        rctx.armedFromPanel = STATE.armedFromPanel;
+        rctx.now = Date.now();
+        const act = evalRemoteState(st, rctx);
+        remoteTs = rctx.remoteTs;
+        if (act === "stale") {
+          log("기존 원격 상태는 낡음 → 기준점만 유지");
+          return;
         }
-        if (st.arm && !STATE.armed) {
+        if (act === "arm") {
           if (Array.isArray(st.targets) && st.targets.length) {
             CFG.targets = st.targets.map(parseTargetLine).filter(Boolean);
             saveCfg();
@@ -985,8 +1139,10 @@
           }
           log("휴대폰 트리거 수신 → ARM", "q");
           arm();
+        } else if (act === "disarm") {
+          log("휴대폰 정지 수신 → DISARM", "q");
+          disarm();
         }
-        if (!st.arm && STATE.armed) { log("휴대폰 정지 수신 → DISARM", "q"); disarm(); }
       } catch (e) {} finally {
         remoteBusy = false;
       }
@@ -1331,13 +1487,13 @@
       const nm = el.querySelector("#cop-name").value.trim().split(/\s+/);
       CFG.profile = {
         email: el.querySelector("#cop-email").value.trim(),
-        firstName: (nm[1] || "").trim(),
+        firstName: (nm.slice(1).join(" ") || "").trim(),
         lastName: (nm[0] || "").trim(),
         postalCode: el.querySelector("#cop-zip").value.trim(),
         address1: el.querySelector("#cop-addr").value.trim(),
         city: el.querySelector("#cop-city").value.trim(),
         zone: el.querySelector("#cop-zone").value.trim() || (MARKET === "KR" ? "KR-11" : ""),
-        address2: "",
+        address2: (CFG.profile && CFG.profile.address2) || "",
         phone: el.querySelector("#cop-phone").value.trim(),
       };
       CFG.payment = {
@@ -1692,9 +1848,40 @@
     });
   }
 
+  /* captcha-detect */
+  function hasCaptcha(doc, path) {
+    const d = doc || document;
+    const p = path != null ? path : (typeof location !== "undefined" ? location.pathname : "");
+    if (/^\/(checkpoint|challenge)(\/|$)/.test(p)) return true;
+    const hit = d.querySelector && d.querySelector(
+      'iframe[src*="hcaptcha.com"], iframe[src*="recaptcha"], iframe[title*="captcha" i], .h-captcha, #h-captcha, .g-recaptcha, .shopify-challenge__container, form[action*="/checkpoint"]'
+    );
+    return !!hit;
+  }
+
+  async function waitCaptchaClear(contextLabel) {
+    if (!hasCaptcha()) return true;
+    log(`${contextLabel} CAPTCHA 감지 — 수동 해결 대기`, "err");
+    beep(3);
+    tgSend(`[${MARKET}] ${contextLabel} CAPTCHA/Checkpoint 감지 — 수동 해결 필요`);
+    await waitUntil(() => !hasCaptcha(), 180000, 300);
+    if (!hasCaptcha()) {
+      log("CAPTCHA 해결 확인 — 진행 재개", "ok");
+      await sleep(300);
+      return true;
+    }
+    log("CAPTCHA 대기 시간 초과", "err");
+    return false;
+  }
+
   async function runCheckoutFill() {
-    const chkStart = Date.now();
+    let chkStart = Date.now();
     log("체크아웃 자동입력 시작 (" + MARKET + ")");
+    if (hasCaptcha()) {
+      const ok = await waitCaptchaClear("체크아웃 진입");
+      if (!ok) return;
+      chkStart = Date.now();
+    }
     const p = CFG.profile;
     // #shippingAddressForm 내부를 최우선 조회해 숨은 autofill_*·연락처 영역 중복 필드를 피한다
     const findShip = (name, tag) => {
@@ -1732,12 +1919,13 @@
     const payP = selectPayment();
 
     // 기본 연락처/이름 병렬 입력
-    await Promise.all([
+    const fillContact = () => Promise.all([
       stick('input[name="email"]:not([id^="autofill_"]):not([type="hidden"])', p.email),
       stick(() => findShip("lastName"), p.lastName),
       stick(() => findShip("firstName"), p.firstName),
       stick(() => findShip("phone"), MARKET === "US" ? p.phone : (p.phone || "").replace(/^0/, "")),
     ]);
+    await fillContact();
 
     // 주소 입력: postalCode -> city -> zone -> address1 -> address2
     const fillAddr = async () => {
@@ -1764,15 +1952,28 @@
     };
     await fillAddr();
 
-    // 배송료 계산 대기 후 실제 주소/주 값이 리렌더로 비었거나 zone 옵션이 늦게 떴으면 1회 재주입
+    // 배송료 계산 대기 후 연락처/주소/주 값이 리렌더로 비었거나 zone 옵션이 늦게 떴으면 1회 재주입
     await waitUntil(() => {
       const sm = document.querySelector('[id^="shipping_methods"], #shipping_methods, [data-shipping-method]');
       return shippingAutoSelected(sm);
     }, 1200, 120);
+    const emEl = document.querySelector('input[name="email"]:not([id^="autofill_"]):not([type="hidden"])');
+    const lnEl = findShip("lastName");
+    const fnEl = findShip("firstName");
+    const phEl = findShip("phone");
+    const wantPhone = MARKET === "US" ? p.phone : (p.phone || "").replace(/^0/, "");
+    if ((emEl && p.email && emEl.value !== p.email) || (lnEl && p.lastName && lnEl.value !== p.lastName) ||
+        (fnEl && p.firstName && fnEl.value !== p.firstName) || (phEl && wantPhone && phEl.value !== wantPhone)) {
+      await fillContact();
+    }
     const a1 = findShip("address1");
+    const a2 = findShip("address2");
+    const ct = findShip("city");
     const pc = findShip("postalCode");
     const z = findShip("zone");
-    if ((a1 && p.address1 && a1.value !== p.address1) || (pc && p.postalCode && pc.value !== p.postalCode) || (z && p.zone && !zoneMatches(z, p.zone))) {
+    if ((a1 && p.address1 && a1.value !== p.address1) || (a2 && p.address2 && a2.value !== p.address2) ||
+        (ct && p.city && ct.value !== p.city) || (pc && p.postalCode && pc.value !== p.postalCode) ||
+        (z && p.zone && !zoneMatches(z, p.zone))) {
       await fillAddr();
     }
 
@@ -1783,8 +1984,14 @@
       : "payment-tiles-More Payment Options";
     let prefTile = document.getElementById(prefTileSel);
     if (MARKET === "US" && !prefTile) {
-      const ccTile = await waitFor("#payment-tiles-creditCards", 3000);
-      if (ccTile && !ccTile.checked) { ccTile.click(); await sleep(300); log("PayPal 타일 없음 — 카드로 진행", "warn"); }
+      const hasCard = !!(CFG.payment && String(CFG.payment.number || "").replace(/\s/g, ""));
+      if (hasCard) {
+        const ccTile = await waitFor("#payment-tiles-creditCards", 3000);
+        if (ccTile && !ccTile.checked) { ccTile.click(); await sleep(300); log("PayPal 타일 없음 — 카드로 진행", "warn"); }
+      } else {
+        log("PayPal 타일 미표시(카드 미입력) — PayPal 재대기", "warn");
+        await selectPayment();
+      }
     } else if (prefTile && (!prefTile.checked || (MARKET === "KR" && !findKakaoRadio()?.checked))) {
       await selectPayment();
     }
@@ -1816,7 +2023,14 @@
 
     log("입력 완료", "ok");
     beep(1);
-    if (!CFG.autoSubmit) return;
+    if (!CFG.autoSubmit) {
+      try { sessionStorage.removeItem("cop.onceAutoSubmit"); } catch (e) {}
+      return;
+    }
+    if (hasCaptcha()) {
+      const ok = await waitCaptchaClear("제출 직전");
+      if (!ok) return;
+    }
     // 체크아웃 페이지 체류가 최소 체류시간 미만이면 Shopify 항봇/ghost 방어를 위해 상향 지터로 하한선을 보장한다
     const minStay = CFG.minSubmitMs > 0
       ? CFG.minSubmitMs + Math.round(Math.random() * CFG.minSubmitMs * Math.max(0, CFG.jitter || 0))
@@ -1829,7 +2043,9 @@
     if (MARKET === "US" && document.getElementById("payment-tiles-PAYPAL_EXPRESS")?.checked) {
       const okPaypal = await clickPaypalViaFrame();
       log(okPaypal ? "PayPal 결제창 열림" : "PayPal 결제 버튼 못 찾음 — 하단 버튼 직접 클릭", okPaypal ? "q" : "err");
-      if (okPaypal) { tgSend(`[${MARKET}] PayPal 결제창 열림 — 승인 대기`); beep(3); }
+      beep(3);
+      tgSend(okPaypal ? `[${MARKET}] PayPal 결제창 열림 — 승인 대기` : `[${MARKET}] PayPal 버튼 자동클릭 실패 — 수동 클릭 필요`);
+      try { sessionStorage.removeItem("cop.onceAutoSubmit"); } catch (e) {}
       return; // PayPal 선택 시 메인 CTA 는 DOM 에서 사라지므로 숨은 Submit 버튼으로 넘어가지 않는다
     }
     if (document.getElementById("payment-tiles-creditCards")?.checked) {
@@ -1841,13 +2057,22 @@
       return bs.length ? bs : null;
     }, 10000, 100);
     if (!cands || !cands.length) { log("결제 버튼 못 찾음", "err"); tgSend(`[${MARKET}] 결제 버튼 못 찾음`); return; }
+    try { sessionStorage.removeItem("cop.onceAutoSubmit"); } catch (e) {}
     for (const b of cands) {
+      if (hasCaptcha()) {
+        const ok = await waitCaptchaClear("결제 제출 중");
+        if (!ok) return;
+      }
       b.click();
       log("결제 클릭: " + b.textContent.trim().slice(0, 20), "q");
       tgSend(`[${MARKET}] 결제 클릭: ${b.textContent.trim().slice(0, 30)}`);
       beep(3);
       await sleep(1500);
       if (!location.pathname.startsWith("/checkouts/")) return;
+      if (hasCaptcha()) {
+        await waitCaptchaClear("결제 후");
+        return;
+      }
       const errEl = [...document.querySelectorAll('[role="alert"],[aria-live="assertive"]')].find((e) => e.offsetParent && e.textContent.trim());
       if (errEl) { log("결제 오류: " + errEl.textContent.trim().slice(0, 120), "err"); beep(3); }
     }
@@ -1924,7 +2149,7 @@
       const d = ev.data;
       if (!d || d.__cop !== "paypal") return;
       // 요청된 wallet 종류(예: PAY_WITH_PAYPAL)가 있으면 해당 iframe 만 반응 (상단 Express 오클릭 방지)
-      if (d.wallet && !location.search.includes("wallet=" + d.wallet)) return;
+      if (d.wallet && !location.search.includes("wallet=" + d.wallet) && window.name !== d.wallet + "-iframe") return;
       if (Date.now() - lastClick < 2000) return;
       const b = findPaypalBtn(document);
       if (b) {
@@ -1993,7 +2218,7 @@
     if (!fromPanel) {
       try {
         const once = sessionStorage.getItem("cop.onceAutoSubmit");
-        if (once !== null) { sessionStorage.removeItem("cop.onceAutoSubmit"); CFG.autoSubmit = once === "1"; }
+        if (once !== null) CFG.autoSubmit = once === "1";
       } catch (e) {}
     }
     const boot2 = () => {
@@ -2008,22 +2233,38 @@
     return;
   }
 
+  if (/^\/(checkpoint|challenge)(\/|$)/.test(location.pathname) || location.pathname.startsWith("/throttle/")) {
+    const bootGuard = () => {
+      if (isRawJsonPage()) return;
+      renderPanel();
+      if (/^\/(checkpoint|challenge)(\/|$)/.test(location.pathname)) {
+        log("Checkpoint/CAPTCHA 페이지 감지 — 카트 유지 · 수동 해결 대기", "err");
+        beep(3);
+        tgSend(`[${MARKET}] Checkpoint/CAPTCHA 감지 — 수동 해결 필요`);
+      } else {
+        log("체크아웃 대기열 — 카트 유지 · 통과 후 자동 진행", "q");
+      }
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bootGuard);
+    else bootGuard();
+    return;
+  }
+
   // 스토어프론트
   const boot = () => {
     if (isRawJsonPage()) return;
     renderPanel();
     log("준비 완료 — 타깃/정보 입력 후 저장, ARM 으로 감시 시작");
-    const isCartPopup = location.pathname.startsWith("/cart/");
+    const isCartPopup = location.pathname.startsWith("/cart/") || location.pathname === "/cart";
     if (isCartPopup) log("체크아웃 팝업 — 카트 유지", "q");
-    if (!isCartPopup && !STATE.syncOnly) autoArmLoop();
-    // 페이지 자체가 큐 화면이면 감지
-    if (looksQueued(200, document.body ? document.body.innerText.slice(0, 3000) : "")) {
-      log("현재 큐 화면 — 통과 후 자동 진행", "q");
-    }
+    const bodyTxt = document.body ? document.body.innerText.slice(0, 3000) : "";
+    const queuedPage = looksQueued(200, bodyTxt);
+    if (queuedPage) log("현재 큐 화면 — 통과 후 자동 진행", "q");
+    if (!isCartPopup && !STATE.syncOnly && !queuedPage && isCatalogRoute()) autoArmLoop();
     if (isCartPopup) { /* 체크아웃 팝업은 설정만 수신하고 자동 ARM 안 함 */ }
     else if (STATE.syncOnly) { /* 설정 동기화 전용 — 자동 ARM 및 폴링 시작 안 함 */ }
     else if (fromPanel && CFG.standby) log("상주 대기 모드 — 트리거를 기다립니다");
-    else if (fromPanel) { log("패널에서 실행됨 → 자동 ARM"); arm(); }
+    else if (fromPanel) { STATE.armedFromPanel = true; log("패널에서 실행됨 → 자동 ARM"); arm(); }
     if (!isCartPopup && !STATE.syncOnly && CFG.remote) { log("휴대폰 트리거 대기 시작"); startRemoteWatch(); }
     startTg();
   };

@@ -67,7 +67,7 @@ const sizePairs = [
   ["X-Large", "xl"], ["XLarge", "xl"], ["XL", "xl"],
   ["XX-Large", "xxl"], ["XXLarge", "xxl"], ["2XL", "xxl"], ["2X-Large", "xxl"],
   ["X-Small", "xs"], ["Small", "s"], ["Medium", "m"], ["Large", "l"],
-  ["One Size", "os"], ["OS", "os"], ["N/A", "os"],
+  ["One Size", "os"], ["OS", "os"], ["O/S", "os"], ["Default Title", "os"], ["N/A", "os"],
   ["US 10.5", "10.5"], ["10.5", "10.5"], ["7 1/2", "71/2"],
 ];
 for (const [raw, expect] of sizePairs) {
@@ -204,20 +204,21 @@ assert.equal(findPp({ querySelector: (s) => s.includes("process payment") ? enDi
 assert.equal(findPp({ querySelector: (s) => s === "paypal-button" ? pbDis : null }), null, "disabled shadow 버튼이면 호스트 클릭 금지");
 assert.equal(findPp({ querySelector: (s) => s === "paypal-button" ? pbEn : null }), enInner);
 
-// 12. panel-helper.user.js v2.7.0 구문 + /checkouts/cn/ 팝업 + 마켓별 hydrate + 신규 입력 skip + PayPal 수동 체크
+// 12. panel-helper.user.js v2.8.0 구문 + /checkouts/cn/ 독립 팝업 + MutationObserver + PayPal 수동 체크
 const helper = fs.readFileSync("dist/panel-helper.user.js", "utf8");
 new Function(helper);
-assert.match(helper, /@version\s+2\.7\.0/);
+assert.match(helper, /@version\s+2\.8\.0/);
+assert.match(helper, /@match\s+http:\/\/localhost\/\*/);
 assert.match(helper, /@match\s+https:\/\/www\.paypal\.com\/\*/);
-assert.match(helper, /window\.__COP_HELPER_VER__\s*=\s*"2\.7\.0"/);
+assert.match(helper, /window\.__COP_HELPER_VER__\s*=\s*"2\.8\.0"/);
 assert.match(helper, /\/checkouts\/cn\//);
-assert.match(helper, /getElementById\("mUS"\)\?\.classList\.contains\("on"\)/);
-assert.match(helper, /"pollFast",\s*"minSubmit"/);
-assert.match(helper, /"m",\s*"p",\s*"targets",\s*"presets"/);
+assert.match(helper, /copcheckout_/);
+assert.match(helper, /postedOk/);
+assert.match(helper, /new MutationObserver/);
+assert.match(helper, /localStorage\.removeItem\("cop\.pw"\)/);
 assert.match(helper, /cop-ppcheck/);
 assert.match(helper, /__cop:\s*"paypal-session"/);
 assert.match(helper, /ALLOWED_PANEL_ORIGIN/);
-assert.match(helper, /getElementById\("cop-cockpit"\)/);
 
 // 13. 패널 DEF_DELAY 초기화 순서(TDZ 부팅 크래시 방지) + v1->v2 마이그레이션 + presets 초기화 + 유저스크립트 loadCfg v4.7->v4.8 마이그레이션
 const panelBootM = ph.match(/const DEF_DELAY[\s\S]*?const S = \{[\s\S]*?\};[\s\S]*?\/\* panel-load \*\/[\s\S]*?\n\}/);
@@ -254,12 +255,16 @@ for (const reqId of ["mKR", "mUS", "geo", "pollStat", "btnLock", "btnScript", "s
   assert.ok(ph.includes(`id="${reqId}"`), `panel.src.html 필수 ID 누락: ${reqId}`);
 }
 
-// 15. supreme-cop.latest.user.js v4.9.0: syncOnly 가드 + origin 검증 + isRawJsonPage + checkProfileReadiness + postMessage origin
-assert.match(us, /@version\s+4\.9\.0/);
+// 15. supreme-cop.latest.user.js v4.9.1: syncOnly/checkout 가드 + 원격 6초 self-disarm 방지 + captcha + address2 보존 + nextDropUtc 정밀도
+assert.match(us, /@version\s+4\.9\.1/);
 assert.match(us, /ev\.origin !== "https:\/\/checkout\.pci\.shopifyinc\.com"/);
 assert.match(us, /ev\.origin !== "https:\/\/checkout\.shopify\.com"/);
 assert.match(us, /PARENT_ORIGIN_RE\.test\(ev\.origin\)/);
 assert.match(us, /else if \(STATE\.syncOnly\)/);
+assert.match(us, /AbortSignal\.timeout\(t\)/);
+assert.match(us, /window\.name !== d\.wallet \+ "-iframe"/);
+assert.match(us, /address2:\s*\(CFG\.profile && CFG\.profile\.address2\) \|\| ""/);
+assert.match(us, /PayPal 버튼 자동클릭 실패/);
 
 const mkConfigHash = build(us, /const ALLOWED_RETURN_ORIGIN[\s\S]*?\/\* config-hash \*\/[\s\S]*?\n  \}\n/, "configFromHash", [
   "location", "CFG", "STATE", "MARKET", "saveCfg", "history", "log", "window", "sessionStorage",
@@ -269,7 +274,7 @@ const b64urlEnc = (obj) => Buffer.from(JSON.stringify(obj), "utf8").toString("ba
   const posted = [];
   const logs = [];
   let saved = 0;
-  const CFG = { profile: {}, payment: {}, targets: [], autoSubmit: false, standby: true };
+  const CFG = { profile: {}, payment: {}, targets: [], autoSubmit: false, standby: true, pollMs: 8000, pollFastMs: 900, rampAtMs: 123456 };
   const STATE = { syncOnly: false };
   const hashObj = {
     profile: { email: "u@example.com", address1: "123 Main St" },
@@ -277,6 +282,8 @@ const b64urlEnc = (obj) => Buffer.from(JSON.stringify(obj), "utf8").toString("ba
     syncOnly: true,
     standby: false,
     autoSubmit: true,
+    pollMs: 900,
+    rampAtMs: 0,
     returnOrigin: "https://evil.example.com",
   };
   const runHash = mkConfigHash(
@@ -290,11 +297,52 @@ const b64urlEnc = (obj) => Buffer.from(JSON.stringify(obj), "utf8").toString("ba
   assert.equal(saved, 1, "saveCfg 호출");
   assert.equal(CFG.standby, true, "syncOnly 는 기존 standby 값을 덮어쓰면 안 됨");
   assert.equal(CFG.autoSubmit, false, "syncOnly 는 기존 autoSubmit 값을 덮어쓰면 안 됨");
+  assert.equal(CFG.pollMs, 8000, "syncOnly 는 기존 pollMs 램프 값을 덮어쓰면 안 됨");
+  assert.equal(CFG.rampAtMs, 123456, "syncOnly 는 기존 rampAtMs 를 덮어쓰면 안 됨");
   assert.equal(CFG.profile.email, "u@example.com");
   assert.equal(posted.length, 1);
   assert.equal(posted[0].msg.__cop, "cop-synced");
   assert.equal(posted[0].msg.market, "US");
   assert.equal(posted[0].orig, "https://kimtaegi85.github.io", "비허용 returnOrigin 은 프로덕션 origin 으로 폴백");
+
+  // MCP /checkouts/cn/... 라우트에서는 cop.onceAutoSubmit 을 sessionStorage 에 보존해야 리다이렉트/새로고침 후에도 autoSubmit 유지
+  const ss = {};
+  const CFG2 = { profile: {}, payment: {}, targets: [], autoSubmit: false, standby: false };
+  const STATE2 = { syncOnly: false };
+  const runChkHash = mkConfigHash(
+    { hash: "#cop=" + b64urlEnc({ profile: { email: "u@example.com" }, autoSubmit: true }), pathname: "/checkouts/cn/abc123", search: "?key=k1" },
+    CFG2, STATE2, "US", () => {}, { replaceState: () => {} }, () => {}, {}, { setItem: (k, v) => { ss[k] = v; } },
+  );
+  assert.equal(runChkHash(), true);
+  assert.equal(CFG2.autoSubmit, true);
+  assert.equal(ss["cop.onceAutoSubmit"], "1", "/checkouts/cn/ 에서도 onceAutoSubmit 보존");
+}
+
+// 15b. evalRemoteState (P0 #1): 낡은 state.json(arm:false) 이 갓 ARM 된 탭을 6초 뒤 자동 DISARM 하면 안 됨
+const evalRemote = build(us, /\/\* remote-eval \*\/[\s\S]*?\n  \}\n/, "evalRemoteState")();
+{
+  const boot = 1_700_000_100_000;
+  const c1 = { remoteTs: 0, primed: false, armed: true, armedFromPanel: true, bootTs: boot, now: boot + 6000 };
+  assert.equal(evalRemote({ arm: false, ts: boot - 300_000 }, c1), "stale", ">90s 낡은 arm:false 는 armed 상태여도 무시");
+  const c2 = { remoteTs: 0, primed: false, armed: true, armedFromPanel: true, bootTs: boot, now: boot + 6000 };
+  assert.equal(evalRemote({ arm: false, ts: boot - 20_000 }, c2), "stale", "패널 ARM 직전(20s 전) 원격 STOP 도 무시");
+  assert.equal(evalRemote({ arm: false, ts: boot + 12_000 }, c2), "disarm", "패널 ARM 이후 원격 STOP 은 즉시 DISARM");
+  const c3 = { remoteTs: 0, primed: false, armed: false, armedFromPanel: false, bootTs: boot, now: boot + 6000 };
+  assert.equal(evalRemote({ arm: true, ts: boot - 120_000 }, c3), "stale", "스탠바이 90s+ 낡은 arm:true 는 무시");
+}
+
+// 15c. hasCaptcha (P0 #3) & nextDropUtc (P2 #10): 캡차 감지 및 분 단위 정밀도
+const hasCap = build(us, /\/\* captcha-detect \*\/[\s\S]*?\n  \}\n/, "hasCaptcha")();
+assert.equal(hasCap({ querySelector: () => null }, "/checkpoint"), true);
+assert.equal(hasCap({ querySelector: (s) => (s.includes("hcaptcha") ? {} : null) }, "/checkouts/cn/1"), true);
+assert.equal(hasCap({ querySelector: () => null }, "/checkouts/cn/1"), false);
+
+const nextDropUs = build(us, /\/\* next-drop-utc \*\/[\s\S]*?\n  \}\n/, "nextDropUtc")();
+{
+  const sample = Date.parse("2026-12-01T12:34:55Z");
+  const drop = nextDropUs(sample);
+  assert.equal(drop % 60000, 0, "nextDropUtc 는 초 단위 오차 없이 정각 분(:00.000)에 맞춰져야 함");
+  assert.ok(drop > sample && drop - sample < 7 * 86400e3);
 }
 
 const mkRawJson = build(us, /function isRawJsonPage\(\) \{[\s\S]*?\n  \}\n/, "isRawJsonPage", ["document", "location"]);
@@ -354,4 +402,4 @@ assert.equal(mB.length, 2);
 assert.equal(mB[0].line, "pan-african|flag|box|logo|sweatshirt|white;;L|XL");
 assert.equal(mB[1].line, "virgil|abloh|beanie|black;;");
 
-console.log(`selftest ok (${cases.length} target cases, ${sizePairs.length} sizes, delayFor, myState, timing, boot/migrations, US checkout/PayPal/shipping/helper v2.7/syncOnly/preflight/security/EU-auto guards, panel syntax)`);
+console.log(`selftest ok (${cases.length} target cases, ${sizePairs.length} sizes, delayFor, myState, timing, boot/migrations, US checkout/PayPal/shipping/helper v2.8/syncOnly/remote-eval/captcha/preflight/security/EU-auto guards, panel syntax)`);

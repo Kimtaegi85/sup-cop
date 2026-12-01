@@ -39,10 +39,22 @@ function findChrome() {
   return cands.find((p) => p && fs.existsSync(p)) || null;
 }
 
+function isValidProxy(s) {
+  const m = String(s || "").trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/);
+  if (!m) return false;
+  for (let i = 1; i <= 4; i++) {
+    const oct = Number(m[i]);
+    if (oct < 0 || oct > 255) return false;
+  }
+  const port = Number(m[5]);
+  return port >= 1 && port <= 65535;
+}
+
 function readPacFallback() {
   const pac = fs.readFileSync(path.join(ROOT, "cop-split.pac"), "utf8");
   const out = [];
   for (const m of pac.matchAll(/PROXY\s+(\d+\.\d+\.\d+\.\d+:\d+)/g)) {
+    if (!isValidProxy(m[1]) || m[1].startsWith("127.")) continue;
     if (!out.includes(m[1])) out.push(m[1]);
   }
   return out;
@@ -50,7 +62,7 @@ function readPacFallback() {
 
 function resolveLiveProxies() {
   if (process.env.COP_US_PROXY) {
-    const list = process.env.COP_US_PROXY.split(/[,\s;]+/).map((s) => s.trim()).filter((s) => /^\d+\.\d+\.\d+\.\d+:\d+$/.test(s));
+    const list = process.env.COP_US_PROXY.split(/[,\s;]+/).map((s) => s.trim()).filter(isValidProxy);
     if (list.length) {
       console.log("[proxy] 수동 지정 사용:", list.join(", "));
       return list;
@@ -92,7 +104,7 @@ function resolveLiveProxies() {
 }
 
 function buildInlinePac(proxies) {
-  const route = proxies.map((p) => `PROXY ${p}`).join("; ") + "; DIRECT";
+  const route = proxies.map((p) => `PROXY ${p}`).join("; ") + "; PROXY 127.0.0.1:9";
   const js = [
     "function FindProxyForURL(url, host) {",
     '  if (host === "us.supreme.com" || dnsDomainIs(host, ".us.supreme.com") || host === "us-production.myshopify.com") {',
@@ -102,6 +114,38 @@ function buildInlinePac(proxies) {
     "}",
   ].join("\n");
   return { js, url: "data:application/x-ns-proxy-autoconfig;base64," + Buffer.from(js, "utf8").toString("base64") };
+}
+
+function getRunningProfilePid() {
+  const lockPath = path.join(PROFILE_DIR, "SingletonLock");
+  try {
+    const st = fs.lstatSync(lockPath);
+    if (!st.isSymbolicLink()) return null;
+    const target = fs.readlinkSync(lockPath);
+    const m = target.match(/-(\d+)$/);
+    if (!m) return null;
+    const pid = Number(m[1]);
+    if (!pid) return null;
+    try {
+      process.kill(pid, 0);
+      return pid;
+    } catch {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+}
+
+function warnIfExtUsProxyInstalled() {
+  const prefsPath = path.join(PROFILE_DIR, "Default", "Preferences");
+  try {
+    const raw = fs.readFileSync(prefsPath, "utf8");
+    if (/ext-us-proxy|SUP-COP US/i.test(raw)) {
+      console.warn("[주의] 미니 Chrome 프로필에 ext-us-proxy 확장이 설치되어 있습니다!");
+      console.warn("  Chrome 우선순위상 확장 프록시 설정이 --proxy-pac-url 을 덮어쓰므로 미니 Chrome 에서는 제거/비활성화하세요.");
+    }
+  } catch {}
 }
 
 function warnIfMacSystemPacOn() {
@@ -121,7 +165,16 @@ if (!chrome) {
   process.exit(1);
 }
 
+const runningPid = getRunningProfilePid();
+if (runningPid && !DRY_RUN) {
+  console.error(`[오류] 미니 Chrome (${PROFILE_DIR}) 이 이미 실행 중입니다 (PID ${runningPid}).`);
+  console.error("  실행 중인 상태에서 재실행하면 새 --proxy-pac-url 이 무시되고 기존 PAC 이 유지됩니다.");
+  console.error("  먼저 미니 Chrome 창을 완전히 종료(Cmd+Q)한 뒤 다시 실행하세요.");
+  process.exit(1);
+}
+
 warnIfMacSystemPacOn();
+warnIfExtUsProxyInstalled();
 const proxies = resolveLiveProxies();
 const pac = buildInlinePac(proxies);
 const hasTm = fs.existsSync(path.join(PROFILE_DIR, "Default", "Extensions", TM_EXT_ID));

@@ -13,10 +13,16 @@ const HOST = "us.supreme.com";
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
 
 function validProxy(s) {
-  const m = String(s || "").trim().match(/^(?:https?:\/\/)?(\d+\.\d+\.\d+\.\d+):(\d+)$/);
+  const m = String(s || "").trim().match(/^(?:https?:\/\/)?(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/);
   if (!m) return null;
-  const port = Number(m[2]);
-  return port >= 1 && port <= 65535 ? `${m[1]}:${port}` : null;
+  for (let i = 1; i <= 4; i++) {
+    const oct = Number(m[i]);
+    if (oct < 0 || oct > 255) return null;
+  }
+  const ip = `${m[1]}.${m[2]}.${m[3]}.${m[4]}`;
+  if (ip.startsWith("127.")) return null;
+  const port = Number(m[5]);
+  return port >= 1 && port <= 65535 ? `${ip}:${port}` : null;
 }
 
 function readPacProxies() {
@@ -137,7 +143,7 @@ async function benchKeepAlive(proxy) {
     const warmMed = Math.round((r2.ms + r3.ms) / 2);
     const jitter = Math.abs(r3.ms - r2.ms);
     const ok = r1.status === 200 && r2.status === 200 && r3.status === 200 && r2.body.includes('id="products-json"') &&
-      cart.status === 200 && !cart.cf && chk.status === 302 && chk.loc.includes("/checkouts/") && !chk.cf;
+      cart.status === 200 && !cart.cf && chk.status === 302 && chk.loc.includes("us.supreme.com/checkouts/") && !chk.cf;
     return { proxy, ok, connMs, shopMs: [r1.ms, r2.ms, r3.ms], warmMed, jitter, cartMs: cart.ms, chkMs: chk.ms };
   } catch (e) {
     return { proxy, ok: false, err: e.message };
@@ -217,5 +223,5 @@ if (!passed.length) {
   process.exit(1);
 }
 if (SCAN) {
-  console.log("\n추천 cop-split.pac 라우트:\n  " + passed.slice(0, 2).map((r) => "PROXY " + r.proxy).join("; ") + "; DIRECT");
+  console.log("\n추천 cop-split.pac 라우트:\n  " + passed.slice(0, 2).map((r) => "PROXY " + r.proxy).join("; ") + "; PROXY 127.0.0.1:9");
 }

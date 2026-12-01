@@ -5,10 +5,10 @@
 // 드랍 30~60분 전 `node scripts/check-us-proxy.mjs` 로 생존 확인, 죽었으면 `--scan` 으로 재탐색한다.
 function FindProxyForURL(url, host) {
   if (host === "us.supreme.com" || dnsDomainIs(host, ".us.supreme.com")) {
-    return "PROXY 137.31.55.10:9443; PROXY 137.31.55.11:9443; DIRECT";
+    return "PROXY 137.31.55.10:9443; PROXY 137.31.55.11:9443; PROXY 127.0.0.1:9";
   }
   if (host === "us-production.myshopify.com") {
-    return "PROXY 137.31.55.10:9443; PROXY 137.31.55.11:9443; DIRECT";
+    return "PROXY 137.31.55.10:9443; PROXY 137.31.55.11:9443; PROXY 127.0.0.1:9";
   }
   return "DIRECT";
 }

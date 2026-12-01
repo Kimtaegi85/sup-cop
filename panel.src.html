@@ -264,6 +264,7 @@
       <span class="brand-dot"></span>
       <h1>SUP-COP</h1>
       <span class="brand-ver" id="helperVerBadge">MISSION</span>
+      <span class="brand-ver" id="buildVerBadge" title="패널 빌드 버전">LOCAL</span>
     </div>
 
     <div class="cd-box" id="cdBox" title="목요일 11:00 America/New_York (한국 금요일 01:00)">
@@ -486,7 +487,7 @@
 
         <div class="row" style="margin-top:0">
           <div style="flex:1"><label>도시 (City)</label><input id="city"></div>
-          <div style="flex:1"><label id="lbZone">주/도 <span class="hint-pill" id="hZone">코드</span></label><input id="zone" placeholder="KR-11"></div>
+          <div style="flex:1"><label id="lbZone"><span id="lbZoneTxt">주/도</span> <span class="hint-pill" id="hZone">코드</span></label><input id="zone" placeholder="KR-11"></div>
         </div>
 
         <div class="row" style="margin-top:0">
@@ -657,6 +658,7 @@
 
 <script>
 "use strict";
+const PANEL_BUILD = "LOCAL";
 const STORE = { KR: "https://shop.supreme.com", US: "https://us.supreme.com" };
 const MCP = { US: "https://us-production.myshopify.com/api/ucp/mcp" };
 const MCP_CHECKOUT = { US: "https://us-production.myshopify.com" };
@@ -678,8 +680,9 @@ function load(){
     // 구버전(v1) 기본값 2500/2500 은 모니터 딜레이를 담기/체크아웃 대기로 오적용한 값이므로 1회만 마이그레이션
     if ((j.delay?.v || 0) < 2 && d.atc === 2500 && d.chk === 2500) { d.atc = DEF_DELAY.atc; d.chk = DEF_DELAY.chk; }
     d.v = 2;
-    return Object.assign({ m:{KR:{},US:{}}, p:{KR:{},US:{}}, targets:{KR:"",US:""}, presets:{KR:{},US:{}}, activePreset:{KR:"",US:""} }, j, { delay: d });
-  } catch { return { m:{KR:{},US:{}}, p:{KR:{},US:{}}, targets:{KR:"",US:""}, presets:{KR:{},US:{}}, activePreset:{KR:"",US:""}, delay: Object.assign({}, DEF_DELAY) }; }
+    const ubm = Object.assign({ KR: j.updatedAt || 0, US: j.updatedAt || 0 }, j.updatedByMarket || {});
+    return Object.assign({ m:{KR:{},US:{}}, p:{KR:{},US:{}}, targets:{KR:"",US:""}, presets:{KR:{},US:{}}, activePreset:{KR:"",US:""}, euSynced:{} }, j, { delay: d, updatedByMarket: ubm });
+  } catch { return { m:{KR:{},US:{}}, p:{KR:{},US:{}}, targets:{KR:"",US:""}, presets:{KR:{},US:{}}, activePreset:{KR:"",US:""}, euSynced:{}, updatedByMarket:{KR:0,US:0}, delay: Object.assign({}, DEF_DELAY) }; }
 }
 function save(){ try { localStorage.setItem(LS, JSON.stringify(S.cfg)); } catch {} }
 
@@ -759,6 +762,13 @@ function loadForm(){
 }
 
 function readForm(){
+  const snap = () => JSON.stringify({
+    m: S.cfg.m[S.market] || {},
+    p: S.cfg.p[S.market] || {},
+    targets: S.cfg.targets[S.market] || "",
+    delay: S.cfg.delay,
+  });
+  const before = snap();
   S.cfg.m[S.market] = {};
   S.cfg.p[S.market] = {};
   for (const k of F){
@@ -773,8 +783,14 @@ function readForm(){
   S.cfg.delay.pollSlow = readNumInput("rampStart", DEF_DELAY.pollSlow);
   S.cfg.delay.pollFast = readNumInput("pollFast", DEF_DELAY.pollFast);
   S.cfg.delay.jit = readNumInput("jitter", DEF_DELAY.jit);
-  S.cfg.updatedAt = Date.now();
-  save();
+  const changed = before !== snap();
+  if (changed) {
+    const now = Date.now();
+    if (!S.cfg.updatedByMarket || typeof S.cfg.updatedByMarket !== "object") S.cfg.updatedByMarket = { KR: 0, US: 0 };
+    S.cfg.updatedByMarket[S.market] = now;
+    S.cfg.updatedAt = now;
+    save();
+  }
   updateCardMask();
   renderPreflight();
 }
@@ -831,7 +847,10 @@ function applyPreset(name){
   S.cfg.m[S.market] = Object.assign({}, slot.m || {});
   S.cfg.p[S.market] = Object.assign({}, slot.p || {});
   S.cfg.activePreset[S.market] = name;
-  S.cfg.updatedAt = Date.now();
+  const now = Date.now();
+  if (!S.cfg.updatedByMarket || typeof S.cfg.updatedByMarket !== "object") S.cfg.updatedByMarket = { KR: 0, US: 0 };
+  S.cfg.updatedByMarket[S.market] = now;
+  S.cfg.updatedAt = now;
   save();
   loadForm();
   log("프로필 슬롯 불러옴: " + name + " (" + S.market + ")");
@@ -905,7 +924,9 @@ document.getElementById("importJsonFile").addEventListener("change", async (e) =
     if (c.presets) S.cfg.presets = Object.assign({ KR:{}, US:{} }, c.presets);
     if (c.activePreset) S.cfg.activePreset = Object.assign({ KR:"", US:"" }, c.activePreset);
     if (c.delay) S.cfg.delay = Object.assign({}, DEF_DELAY, c.delay, { v: 2 });
-    S.cfg.updatedAt = Date.now();
+    const now = Date.now();
+    S.cfg.updatedByMarket = { KR: now, US: now };
+    S.cfg.updatedAt = now;
     save();
     loadForm();
     log("설정 JSON 가져오기 완료", "q");
@@ -1115,7 +1136,8 @@ function renderPreflight(){
   // 4. Store Pre-Sync
   const sc = getSyncCache(S.market);
   if (sc && sc.ts) {
-    const stale = (S.cfg.updatedAt && sc.ts < S.cfg.updatedAt) || (Date.now() - sc.ts) > 4 * 3600e3;
+    const mkUpdated = (S.cfg.updatedByMarket && S.cfg.updatedByMarket[S.market]) || 0;
+    const stale = (mkUpdated && sc.ts < mkUpdated) || (Date.now() - sc.ts) > 4 * 3600e3;
     const age = fmtAge(sc.ts);
     if (stale) {
       setCardState("pfSyncCard", "pfSyncSt", "warn", "WARN", "재동기화 권장 · " + age, "패널 설정이 변경되었거나 오래됨 (타깃 " + (sc.targets||0) + "개)");
@@ -1166,6 +1188,8 @@ function renderPreflight(){
   const hv = window.__COP_HELPER_VER__;
   const hvEl = document.getElementById("helperVerBadge");
   if (hvEl) hvEl.textContent = hv ? "HELPER v" + hv : "MISSION";
+  const bvEl = document.getElementById("buildVerBadge");
+  if (bvEl && PANEL_BUILD !== "LOCAL") bvEl.textContent = PANEL_BUILD;
 
   const tkSet = !!localStorage.getItem("cop.ghToken");
   const tkBadge = document.getElementById("ghTokenBadge");
@@ -1208,10 +1232,13 @@ function renderDropChecklist(pv, passCount, hv, tkSet){
 }
 
 /* ---------------- Pre-Flight Actions & Strict postMessage ---------------- */
+let ppCheckTimer = null;
+let presyncPop = null;
 window.addEventListener("message", (ev) => {
   const d = ev && ev.data;
   if (!d || typeof d !== "object") return;
   if (ev.origin === "https://www.paypal.com" && d.__cop === "paypal-session") {
+    clearTimeout(ppCheckTimer); ppCheckTimer = null;
     const rec = { loggedIn: !!d.loggedIn, path: String(d.path || ""), manual: false, ts: Number(d.ts) || Date.now() };
     try { localStorage.setItem("cop.ppCache", JSON.stringify(rec)); } catch {}
     log("PayPal 세션 응답: " + (rec.loggedIn ? "로그인 확인됨" : "로그인 필요") + (rec.path ? " (" + rec.path + ")" : ""), rec.loggedIn ? "q" : "e");
@@ -1222,6 +1249,8 @@ window.addEventListener("message", (ev) => {
     const mk = d.market === "US" || d.market === "KR" ? d.market : S.market;
     const rec = { market: mk, hasProfile: !!d.hasProfile, targets: Number(d.targets || 0), ts: Number(d.ts) || Date.now() };
     try { localStorage.setItem("cop.syncCache." + mk, JSON.stringify(rec)); } catch {}
+    try { if (presyncPop && !presyncPop.closed) presyncPop.close(); } catch {}
+    presyncPop = null;
     log("스토어 캐시 동기화 완료 (" + mk + ", 타깃 " + rec.targets + "개)", "q");
     renderPreflight();
   }
@@ -1232,9 +1261,16 @@ document.getElementById("btnLoginPP").onclick = () => {
   log("PayPal 일반 탭(noopener) 열림 — 로그인 후 '2. 세션 확인' 클릭", "q");
 };
 document.getElementById("btnCheckPP").onclick = () => {
+  if (!window.__COP_HELPER_VER__) {
+    log("panel-helper 유저스크립트 미감지(Mini Chrome 은 별도 설치 필요) — 로그인 확인 후 '수동 완료' 를 누르세요.", "w");
+  }
   const url = "https://www.paypal.com/myaccount/summary#cop-ppcheck&origin=" + encodeURIComponent(location.origin);
   const pop = window.open(url, "cop-ppcheck", "popup,width=520,height=660,left=120,top=60");
   if (!pop) { log("PayPal 팝업이 차단되었습니다. 브라우저 팝업 허용 후 다시 누르세요.", "e"); return; }
+  clearTimeout(ppCheckTimer);
+  ppCheckTimer = setTimeout(() => {
+    log("PayPal 세션 자동 응답 시간 초과(15초) — 팝업에서 로그인 확인 후 '수동 완료' 를 클릭하세요.", "w");
+  }, 15000);
   log("PayPal 세션 확인 창 열림 — 이미 로그인돼 있으면 자동 확인 후 닫힙니다", "q");
 };
 document.getElementById("btnManualPP").onclick = () => {
@@ -1274,8 +1310,11 @@ document.getElementById("btnCopyLaunch").onclick = async () => {
 };
 
 function preSyncStore(){
-  if (S.market === "US" && S.euDrop && document.getElementById("chkAutoEu")?.checked) {
-    syncEuTargets({ onlyIfFresh: true });
+  if (S.market === "US" && !S.geoUS) {
+    log("US IP/프록시(Mini Chrome)가 연결되지 않았습니다 — 한국 스토어 오염 방지를 위해 스토어 동기화를 중단합니다. (재측정 또는 Mini Chrome 사용)", "e");
+    const bn = document.getElementById("bnGeo");
+    if (bn) { bn.className = "banner bad show"; bn.textContent = "US 프록시 미연결 상태에서 스토어 동기화/ARM을 실행하면 한국 스토어(shop.supreme.com)로 리다이렉트됩니다. Mini Chrome 또는 Split-PAC 연결 후 재측정하세요."; }
+    return;
   }
   readForm();
   const payload = Object.assign({
@@ -1288,6 +1327,7 @@ function preSyncStore(){
   const url = STORE[S.market] + "/pages/shop#cop=" + b64url(payload);
   const pop = window.open(url, "cop-presync", "popup,width=980,height=780,left=100,top=60");
   if (!pop) { log("스토어 동기화 팝업이 차단되었습니다. 팝업 허용 후 다시 누르세요.", "e"); return; }
+  presyncPop = pop;
   log("스토어 탭 설정 캐시 동기화 요청 (" + S.market + ") — ARM 안 함", "q");
 }
 document.getElementById("btnPreSync").onclick = preSyncStore;
@@ -1315,7 +1355,7 @@ function updateCountdown(){
   const drop = nextDropEpoch();
   if (!drop) { timeEl.textContent = "T---:--:--"; box.className = "cd-box"; return; }
   const rem = drop - now;
-  const justDropped = rem > (7 * 86400e3 - 900e3);
+  const justDropped = (rem <= 0 && rem > -900e3) || rem > (7 * 86400e3 - 900e3);
   if (justDropped) {
     box.className = "cd-box err";
     timeEl.textContent = "LIVE DROP";
@@ -1534,15 +1574,27 @@ function euTargetLineOf(it, sizes){
 function matchEuTargets(lines, euItems){
   if (!Array.isArray(lines) || !lines.length || !Array.isArray(euItems) || !euItems.length) return [];
   const STOP = new Set(["supreme", "hooded", "sweatshirt", "hoodie", "jacket", "shirt", "tee", "pant", "beanie", "hat", "cap", "top", "new", "era"]);
+  const GENERIC_BOGO = new Set([
+    "supreme", "hooded", "sweatshirt", "hoodie", "jacket", "shirt", "tee", "pant", "beanie", "hat", "cap", "top", "new", "era",
+    "box", "logo", "bogo", "washed", "flag", "virgil", "abloh", "pan-african", "african", "mca",
+  ]);
+  const COLOR_WORDS = new Set([
+    "white", "black", "grey", "gray", "navy", "pink", "brown", "yellow", "burgundy", "red", "green", "blue", "purple",
+    "olive", "camo", "ash", "heather", "tan", "cream", "charcoal", "magenta", "natural", "royal", "orange", "teal",
+    "khaki", "stone", "slate", "plum", "peach", "sage", "silver", "gold", "multi", "multicolor", "rust", "coral",
+    "mint", "lavender", "maroon", "indigo", "woodland", "light", "dark", "neon", "ice", "dusty",
+  ]);
+  const euColorToks = new Set(euItems.flatMap((it) => normText(it.color).split(" ").filter(Boolean)));
+  const euNameToks = new Set(euItems.flatMap((it) => normText(it.name).split(/[\s/]+/).filter(Boolean)));
   const existing = new Set(lines.map((l) => l.trim().toLowerCase()));
   const additions = [];
   for (const raw of lines) {
     const t = parseTgt(raw);
     if (!t || (t.handles && t.handles.length) || !t.kw.length) continue;
-    const toks = t.kw.flatMap((k) => normText(k).split(" ").filter(Boolean));
+    const toks = t.kw.flatMap((k) => normText(k).split(/[\s/]+/).filter(Boolean));
     const wantsVirgil = toks.some((w) => /^(virgil|abloh|pan-african|african|mca)$/.test(w));
     const wantsBogo = (toks.includes("box") && toks.includes("logo")) || toks.includes("bogo");
-    const wantColors = toks.filter((w) => /^(white|black|grey|gray|navy|pink|brown|yellow|burgundy|red|green|blue|purple|olive|camo|ash|heather|tan|cream)$/.test(w));
+    const wantColors = toks.filter((w) => COLOR_WORDS.has(w) || euColorToks.has(w) || (!GENERIC_BOGO.has(w) && !euNameToks.has(w)));
     const wantsApparelSize = (t.sizes || []).some((s) => /^(xx?s|s|small|m|medium|l|large|x?x?l|xlarge|xxlarge)$/i.test(s));
     const wantsAccessory = toks.some((w) => /^(beanie|cap|hat|balaclava|tee|shirt|pant|skate|deck|pin|bag|sock|keychain|mug|toy)$/.test(w));
 
@@ -1554,19 +1606,23 @@ function matchEuTargets(lines, euItems){
       const isAccessory = /\b(beanie|hat|cap|balaclava|bag|deck|keychain|pin|sticker|mug|toy)\b/.test(nameN);
       if (wantsApparelSize && isAccessory && !wantsAccessory) continue;
       const exactAll = t.kw.every((k) => hay.includes(normText(k)));
+      const colorOk = !wantColors.length || wantColors.every((c) => colN.includes(c) || nameN.includes(c));
       let score = 0;
       if (exactAll) {
         score = 200 + (it.color && wantColors.length ? 10 : 0);
       } else if (wantsVirgil && !wantsAccessory) {
-        if (/virgil|abloh|pan-african|african/.test(hay)) score = 120 + (wantsBogo && nameN.includes("box logo") ? 15 : 0);
-        else if (nameN.includes("box logo") && /hooded|sweatshirt/.test(nameN) && /^white\b/.test(colN)) score = 95;
+        if (/virgil|abloh|pan-african|african/.test(hay) && colorOk) {
+          score = 120 + (wantsBogo && nameN.includes("box logo") ? 15 : 0);
+        } else if (nameN.includes("box logo") && /hooded|sweatshirt/.test(nameN) && /^white\b/.test(colN) && colorOk) {
+          score = 95;
+        }
       } else if (wantsBogo && nameN.includes("box logo")) {
-        if (!wantColors.length || wantColors.some((c) => colN.includes(c))) score = 85;
+        if (colorOk) score = 85;
       } else {
         const sig = toks.filter((w) => w.length >= 3 && !STOP.has(w));
         if (sig.length >= 2) {
           const hits = sig.filter((w) => hay.includes(w)).length;
-          if (hits >= Math.max(2, Math.ceil(sig.length * 0.7))) score = 60 + hits * 10;
+          if (hits >= Math.max(2, Math.ceil(sig.length * 0.7)) && colorOk) score = 60 + hits * 10;
         }
       }
       if (score > bestScore || (score === bestScore && best && (it.fastestSec || 9999) < (best.fastestSec || 9999))) {
@@ -1637,7 +1693,7 @@ function renderEuDrop(eu){
     btn.className = "xs primary";
     btn.textContent = "+ US 타깃";
     btn.onclick = () => {
-      const sz = (document.getElementById("quickTgtSz")?.value || document.getElementById("dropSize")?.value || "").trim();
+      const sz = normSizesInput(document.getElementById("quickTgtSz")?.value || document.getElementById("dropSize")?.value);
       addTargetLine(euTargetLineOf(it, sz));
     };
     row.append(info, btn);
@@ -1648,12 +1704,18 @@ function renderEuDrop(eu){
 
 function syncEuTargets(opts){
   const onlyIfFresh = !!(opts && opts.onlyIfFresh);
+  const manual = !!(opts && opts.manual);
   const eu = S.euDrop;
   if (!eu || !Array.isArray(eu.items) || !eu.items.length) return 0;
   if (onlyIfFresh && !isEuDropFresh(eu.date)) return 0;
+  if (!S.cfg.euSynced || typeof S.cfg.euSynced !== "object") S.cfg.euSynced = {};
+  const syncedList = Array.isArray(S.cfg.euSynced[eu.date]) ? S.cfg.euSynced[eu.date] : [];
+  const syncedSet = new Set(syncedList);
   const cur = targetLines();
-  const adds = matchEuTargets(cur, eu.items);
+  const adds = matchEuTargets(cur, eu.items).filter((a) => manual || !syncedSet.has(a.line.toLowerCase()));
   if (!adds.length) return 0;
+  for (const a of adds) syncedSet.add(a.line.toLowerCase());
+  S.cfg.euSynced[eu.date] = [...syncedSet];
   writeTargets(adds.map((a) => a.line).concat(cur));
   for (const a of adds) {
     log("EU 실측 실명 1순위 반영: " + a.item.name + (a.item.color ? " (" + a.item.color + ")" : ""), "q");
@@ -1668,7 +1730,7 @@ async function fetchLatestDroplistJson(){
   ];
   for (const u of urls) {
     try {
-      const r = await fetch(u, { cache: "no-store" });
+      const r = await fetch(u, { cache: "no-store", signal: AbortSignal.timeout(6000) });
       if (r.ok) return await r.json();
     } catch {}
   }
@@ -1685,9 +1747,10 @@ async function loadDroplist(opts){
     emptyState();
   }
   // raw.githubusercontent.com / droplist.json 은 항상 최신본을 확인해 EU 실측(euDrop) 갱신을 즉시 반영한다
+  const tsOf = (x) => { const n = Date.parse((x && x.updated) || ""); return Number.isFinite(n) ? n : 0; };
   const file = await fetchLatestDroplistJson();
-  const best = [cache, file].filter(Boolean).sort((a, b) => Date.parse(b.updated || 0) - Date.parse(a.updated || 0))[0];
-  const bestEu = [file?.euDrop, cache?.euDrop].filter(Boolean).sort((a, b) => Date.parse(b.updated || 0) - Date.parse(a.updated || 0))[0] || null;
+  const best = [cache, file].filter(Boolean).sort((a, b) => ((b.week || 0) - (a.week || 0)) || (tsOf(b) - tsOf(a)))[0];
+  const bestEu = [file?.euDrop, cache?.euDrop].filter(Boolean).sort((a, b) => tsOf(b) - tsOf(a))[0] || null;
   if (best && !force) {
     if (bestEu) best.euDrop = bestEu;
     renderDroplist(best);
@@ -1709,10 +1772,19 @@ async function loadDroplist(opts){
   }
 }
 
+function normSizesInput(raw){
+  return String(raw || "").trim()
+    .replace(/\bone\s+size\b/gi, "One\x00Size")
+    .replace(/(\d)\s+(\d+\/\d+)/g, "$1\x00$2")
+    .replace(/[\s,]+/g, "|")
+    .replace(/\|+/g, "|")
+    .replace(/^\||\|$/g, "")
+    .replace(/\x00/g, " ");
+}
 function kwOf(name){
   const seen = new Set();
   const toks = [];
-  for (const w of String(name || "").replace(/[®™]/g,"").replace(/\s+/g," ").trim().toLowerCase().split(" ").filter(Boolean)) {
+  for (const w of String(name || "").replace(/[®™]/g,"").replace(/\//g," ").replace(/\s+/g," ").trim().toLowerCase().split(" ").filter(Boolean)) {
     if (seen.has(w)) continue;
     seen.add(w);
     toks.push(w);
@@ -1720,7 +1792,7 @@ function kwOf(name){
   return toks.slice(0, 14).join("|");
 }
 function addTargetFromName(name, handle){
-  const size = (document.getElementById("dropSize").value||"").trim();
+  const size = normSizesInput(document.getElementById("dropSize").value);
   const kw = kwOf(name);
   if (!kw && !handle) return;
   addTargetLine([kw, handle || "", size].join(";"));
@@ -1939,10 +2011,10 @@ function render(){
 
 function addFromCard(key, group){
   const pick = S.pick[key]; if (!pick) return;
-  const cur = group.find(i => i.handle === pick.h); if (!cur) return;
+  const cur = group.find(i => i.handle === pick.h) || group[0]; if (!cur) return;
   const sizes = [...pick.sizes];
   if (!sizes.length){
-    const dflt = (document.getElementById("dropSize").value||"").trim();
+    const dflt = normSizesInput(document.getElementById("dropSize").value);
     if (dflt) sizes.push(...dflt.split("|").map(s=>s.trim()).filter(Boolean));
   }
   addTargetLine([kwOf(cur.title), cur.handle, sizes.join("|")].join(";"));
@@ -1950,7 +2022,7 @@ function addFromCard(key, group){
 }
 
 async function checkout(it, v, autoSubmit, shouldAbort){
-  if (!v) return;
+  if (!v) return false;
   readForm();
   const prof = profilePayload();
   const hash = "#cop=" + b64url({
@@ -1961,10 +2033,14 @@ async function checkout(it, v, autoSubmit, shouldAbort){
     jitter: readNumInput("jitter", DEF_DELAY.jit) / 100,
   });
   log("체크아웃: " + it.title + " / " + (v.title||v.id) + " (#" + v.id + ")");
+  const openPop = (url) => {
+    const pop = window.open(url, "_blank");
+    if (!pop) { log("체크아웃 팝업이 차단되었습니다! 브라우저 팝업 허용 후 다시 시도하세요.", "e"); return false; }
+    return true;
+  };
   if (S.market === "KR" || S.geoUS){
-    if (shouldAbort && shouldAbort()) return;
-    window.open(STORE[S.market] + "/cart/" + v.id + ":1" + hash, "_blank");
-    return;
+    if (shouldAbort && shouldAbort()) return false;
+    return openPop(STORE[S.market] + "/cart/" + v.id + ":1" + hash);
   }
   const baseCart = { line_items:[{ item:{ id:"gid://shopify/ProductVariant/"+v.id }, quantity:1 }] };
   const buyer = {};
@@ -1977,7 +2053,9 @@ async function checkout(it, v, autoSubmit, shouldAbort){
         name:"create_cart", arguments:{ meta:{"ucp-agent":{profile:PROFILE_URL}}, cart } } })
     });
     const j = await r.json();
-    return JSON.parse(j.result.content[0].text);
+    const txt = j && j.result && j.result.content && j.result.content[0] && j.result.content[0].text;
+    if (!txt) throw new Error((j && j.error && j.error.message) || "MCP 응답 오류");
+    return JSON.parse(txt);
   };
   try {
     const withBuyer = Object.keys(buyer).length ? Object.assign({}, baseCart, { buyer }) : baseCart;
@@ -1988,13 +2066,14 @@ async function checkout(it, v, autoSubmit, shouldAbort){
       m = body.id && body.id.match(/Cart\/([^?]+)\?key=([^&]+)/);
     }
     if (!m) throw new Error(JSON.stringify(body.messages||{}).slice(0,120));
-    if (shouldAbort && shouldAbort()) return;
-    window.open(MCP_CHECKOUT.US + "/checkouts/cn/" + m[1] + "?key=" + m[2] + hash, "_blank");
-    log("MCP 카트 생성 → 체크아웃 열림", "q");
+    if (shouldAbort && shouldAbort()) return false;
+    const ok = openPop(MCP_CHECKOUT.US + "/checkouts/cn/" + m[1] + "?key=" + m[2] + hash);
+    if (ok) log("MCP 카트 생성 → 체크아웃 열림", "q");
+    return ok;
   } catch (e){
-    if (shouldAbort && shouldAbort()) return;
+    if (shouldAbort && shouldAbort()) return false;
     log("MCP 실패: " + e.message, "e");
-    window.open(STORE.US + "/cart/" + v.id + ":1" + hash, "_blank");
+    return openPop(STORE.US + "/cart/" + v.id + ":1" + hash);
   }
 }
 
@@ -2012,7 +2091,7 @@ function normSize(s){
   if (x === "small" || x === "s") return "s";
   if (x === "medium" || x === "m") return "m";
   if (x === "large" || x === "l") return "l";
-  if (x === "onesize" || x === "os" || x === "n/a" || x === "na") return "os";
+  if (x === "onesize" || x === "os" || x === "o/s" || x === "n/a" || x === "na" || x === "defaulttitle") return "os";
   return x;
 }
 function itemMatchesTarget(it, t){
@@ -2116,7 +2195,7 @@ function stopAuto(){
   const b = document.getElementById("btnAuto");
   if (b) b.textContent = "자동 새로고침 OFF";
 }
-function stopWatch(){ S.watchGen++; S.watch = null; }
+function stopWatch(){ S.watchGen++; if (S.auto) { clearTimeout(S.auto); S.auto = null; } S.watch = null; }
 
 function startAuto(ms){
   stopAuto();
@@ -2152,8 +2231,13 @@ function startWatch(){
         if (S.watch || gen !== S.watchGen) return;
         log("목표 감지: " + it.title + (it.color ? " (" + it.color + ")" : "") + " / " + (v.title||v.id), "q");
         beep();
-        await checkout(it, v, true, () => gen !== S.watchGen);
+        const opened = await checkout(it, v, true, () => gen !== S.watchGen);
         if (gen !== S.watchGen) return;
+        if (!opened) {
+          setPill(document.getElementById("pollStat"), "팝업 차단", "err");
+          S.watch = null;
+          return;
+        }
         S.watch = true;
         setPill(document.getElementById("pollStat"), "감지됨", "ok");
         return;
@@ -2182,6 +2266,7 @@ function b64url(obj){
   let s = ""; bytes.forEach(b=>s += String.fromCharCode(b));
   return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 }
+// Thu 11:00 America/New_York (EST 16:00 UTC = Fri 01:00 KST / EDT 15:00 UTC = Fri 00:00 KST)
 function nextDropEpoch(){
   const fmt = new Intl.DateTimeFormat("en-US", { timeZone:"America/New_York", weekday:"short", hour:"2-digit", minute:"2-digit", hour12:false });
   let t = Date.now();
@@ -2209,7 +2294,7 @@ function computeTiming(now, drop, atc, chk, pollSlow, jitPct, isStandby, pollFas
   const rem = drop - now;
   const justDropped = drop > 0 && rem > (7 * 86400e3 - 1800e3);
   const inDropWindow = drop > 0 && rem <= 15000;
-  const useRamp = pollSlow > 0 && drop > 0 && !justDropped && !inDropWindow && (isStandby || rem <= 3600e3);
+  const useRamp = pollSlow > 0 && drop > 0 && !justDropped && !inDropWindow && (isStandby || rem <= 12 * 3600e3);
   return {
     pollMs: useRamp ? pollSlow : pollFast,
     pollFastMs: pollFast,
@@ -2233,32 +2318,38 @@ function timingPayload(isStandby){
 async function ghWriteState(arm){
   const t = localStorage.getItem("cop.ghToken");
   if (!t){ log("GitHub 토큰을 먼저 저장하세요", "e"); return; }
+  if (arm) readForm();
+  const targets = arm ? targetLines() : [];
+  if (arm && !targets.length) { log("원격 ARM 실패: 타깃을 먼저 입력하세요", "e"); return; }
   const api = "https://api.github.com/repos/Kimtaegi85/sup-cop/contents/state.json";
   const h = { authorization: "Bearer " + t, accept: "application/vnd.github+json" };
   try {
-    const g = await fetch(api + "?t=" + Date.now(), { headers: h });
-    let sha, byMarket = {};
-    if (g.ok) {
-      const cur = await g.json();
-      sha = cur.sha;
-      try {
-        const prev = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob((cur.content || "").replace(/\n/g, "")), c => c.charCodeAt(0))));
-        if (prev && prev.byMarket) byMarket = prev.byMarket;
-      } catch {}
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const g = await fetch(api + "?t=" + Date.now(), { headers: h, cache: "no-store" });
+      let sha, byMarket = {};
+      if (g.ok) {
+        const cur = await g.json();
+        sha = cur.sha;
+        try {
+          const prev = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob((cur.content || "").replace(/\n/g, "")), c => c.charCodeAt(0))));
+          if (prev && prev.byMarket) byMarket = prev.byMarket;
+        } catch {}
+      }
+      const now = Date.now();
+      byMarket[S.market] = { arm, ts: now, targets };
+      const payload = JSON.stringify({ arm, market: S.market, ts: now, byMarket, targets });
+      const bytes = new TextEncoder().encode(payload);
+      let bin = ""; bytes.forEach(b => bin += String.fromCharCode(b));
+      const r = await fetch(api, {
+        method: "PUT",
+        headers: Object.assign({ "content-type": "application/json" }, h),
+        body: JSON.stringify(Object.assign({ message: "state: " + (arm ? "arm" : "stop"), content: btoa(bin) }, sha ? { sha } : {}))
+      });
+      if (r.status === 409 && attempt === 0) continue;
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      log("휴대폰 트리거 전송: " + (arm ? "ARM" : "STOP") + " (" + S.market + ")");
+      return;
     }
-    const now = Date.now();
-    const targets = arm ? targetLines() : [];
-    byMarket[S.market] = { arm, ts: now, targets };
-    const payload = JSON.stringify({ arm, market: S.market, ts: now, byMarket, targets });
-    const bytes = new TextEncoder().encode(payload);
-    let bin = ""; bytes.forEach(b => bin += String.fromCharCode(b));
-    const r = await fetch(api, {
-      method: "PUT",
-      headers: Object.assign({ "content-type": "application/json" }, h),
-      body: JSON.stringify(Object.assign({ message: "state: " + (arm ? "arm" : "stop"), content: btoa(bin) }, sha ? { sha } : {}))
-    });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    log("휴대폰 트리거 전송: " + (arm ? "ARM" : "STOP") + " (" + S.market + ")");
   } catch (e) { log("트리거 실패: " + e.message, "e"); }
 }
 
@@ -2276,20 +2367,28 @@ function standbyTab(){
 }
 
 function armWithScript(){
-  if (S.market === "US" && S.euDrop && document.getElementById("chkAutoEu")?.checked) {
-    syncEuTargets({ onlyIfFresh: true });
-  }
   readForm();
+  if (S.market === "US" && !S.geoUS) {
+    log("US IP/프록시(Mini Chrome) 미연결 — 한국 스토어로 리다이렉트되므로 ARM 중단 (Mini Chrome 또는 Split-PAC 연결 후 재측정)", "e");
+    const bn = document.getElementById("bnGeo");
+    if (bn) { bn.className = "banner bad show"; bn.textContent = "US 프록시 미연결 상태에서 ARM을 실행하면 한국 스토어(shop.supreme.com)로 넘어갑니다. Mini Chrome 또는 Split-PAC 연결 후 재측정하세요."; }
+    return;
+  }
   const tgs = targetsParsed();
   if (!tgs.length){ log("타깃을 먼저 입력하세요", "e"); return; }
-  if (!S.cfg.m[S.market].email){ log("이메일을 입력하세요", "e"); return; }
+  const pv = validateProfile();
+  if (pv.level === "err"){
+    log("프로필 필수 항목 누락/오류: " + pv.missing.concat(pv.invalid).join(", "), "e");
+    return;
+  }
   const payload = Object.assign({
     profile: profilePayload(), payment: paymentPayload(),
     targets: tgs.map(t=>({ kw:t.kw, handles:t.handles, exclude:[], sizes:t.sizes, qty:1, anySize:!t.sizes.length })),
     autoSubmit: true, standby: false,
     remote: !!localStorage.getItem('cop.ghToken'), ghToken: localStorage.getItem('cop.ghToken') || '',
   }, timingPayload(false));
-  window.open(STORE[S.market] + "/pages/shop#cop=" + b64url(payload), "_blank");
+  const pop = window.open(STORE[S.market] + "/pages/shop#cop=" + b64url(payload), "_blank");
+  if (!pop) { log("스토어 탭 팝업이 차단되었습니다. 팝업 허용 후 다시 누르세요.", "e"); return; }
   log("스토어 탭 열고 설정 전달", "q");
 }
 
@@ -2302,7 +2401,8 @@ async function setMarket(m){
   S.geoChecked = false; S.geoRtt = null; S.geoErr = "";
   document.getElementById("mKR").className = m === "KR" ? "on" : "";
   document.getElementById("mUS").className = m === "US" ? "on" : "";
-  document.getElementById("lbZone").textContent = m === "KR" ? "주/도 코드" : "주 (예: DE)";
+  const lbz = document.getElementById("lbZoneTxt");
+  if (lbz) lbz.textContent = m === "KR" ? "주/도 코드" : "주 (예: DE)";
   document.getElementById("zone").placeholder = m === "KR" ? "KR-11" : "DE";
   loadForm(); stopAuto(); stopWatch(); render();
   if (m === "US" && S.euDrop && document.getElementById("chkAutoEu")?.checked) syncEuTargets({ onlyIfFresh: true });
@@ -2361,7 +2461,9 @@ document.getElementById("mUS").onclick = () => setMarket("US");
 document.getElementById("btnRefresh").onclick = () => loadList("full");
 document.getElementById("btnDropDirect").onclick = () => loadDroplist({ force: true });
 document.getElementById("filter").oninput = () => render();
-document.getElementById("targets").addEventListener("input", () => { renderTgtChips(); renderPreflight(); });
+let saveDeb = null;
+function scheduleSave(){ clearTimeout(saveDeb); saveDeb = setTimeout(() => readForm(), 300); }
+document.getElementById("targets").addEventListener("input", () => { renderTgtChips(); renderPreflight(); scheduleSave(); });
 document.getElementById("btnSave").onclick = () => { readForm(); log("저장됨"); };
 document.getElementById("btnFill").onclick = () => { S.cfg.p[S.market] = {}; save(); loadForm(); log("결제정보 지움"); };
 document.getElementById("btnAuto").onclick = () => { if (S.auto) stopAuto(); else startAuto(4000); };
@@ -2398,14 +2500,14 @@ document.querySelectorAll("#catFilters .cat-chip").forEach(btn => {
 });
 
 document.getElementById("btnQuickTgtAdd").onclick = () => {
-  const kw = (document.getElementById("quickTgtKw").value || "").trim().toLowerCase().replace(/\s+/g, "|");
-  const sz = (document.getElementById("quickTgtSz").value || "").trim();
+  const kw = (document.getElementById("quickTgtKw").value || "").trim().toLowerCase().replace(/\//g, " ").replace(/\s+/g, "|");
+  const sz = normSizesInput(document.getElementById("quickTgtSz").value);
   if (!kw) { log("키워드를 입력하세요", "w"); return; }
   addTargetLine([kw, "", sz].join(";"));
   document.getElementById("quickTgtKw").value = "";
 };
 document.getElementById("btnBoxLogoPreset").onclick = () => {
-  const sz = (document.getElementById("quickTgtSz").value || document.getElementById("dropSize").value || "L|XL").trim();
+  const sz = normSizesInput(document.getElementById("quickTgtSz").value || document.getElementById("dropSize").value || "L|XL") || "L|XL";
   if (S.euDrop && isEuDropFresh(S.euDrop.date)) {
     const bogo = S.euDrop.items.filter((it) => /virgil|abloh|pan-african|box logo/i.test(it.name) && /hooded|sweatshirt/i.test(it.name));
     if (bogo.length) {
@@ -2419,7 +2521,7 @@ document.getElementById("btnBoxLogoPreset").onclick = () => {
 document.getElementById("euFilter").oninput = () => renderEuDrop(S.euDrop);
 document.getElementById("btnEuSyncNow").onclick = () => {
   if (!S.euDrop || !S.euDrop.items?.length) { log("EU 실측 데이터가 아직 없습니다", "w"); return; }
-  const n = syncEuTargets({ onlyIfFresh: false });
+  const n = syncEuTargets({ onlyIfFresh: false, manual: true });
   log(n ? "EU 실측 실명 " + n + "건 1순위 반영 완료" : "현재 타깃과 일치하는 추가 EU 실명 항목이 없습니다");
 };
 document.getElementById("btnEuOpen").onclick = () => {
@@ -2432,15 +2534,18 @@ document.getElementById("btnEuRefresh").onclick = async () => {
     log("droplist.json 에 EU 실측 데이터가 없습니다 (네트워크 확인)", "e");
     return;
   }
-  renderEuDrop(j.euDrop);
+  const curEu = S.euDrop || dropCacheGet()?.euDrop || null;
+  const tsOf = (x) => { const n = Date.parse((x && x.updated) || ""); return Number.isFinite(n) ? n : 0; };
+  const chosenEu = (curEu && tsOf(curEu) > tsOf(j.euDrop)) ? curEu : j.euDrop;
+  renderEuDrop(chosenEu);
   const c = dropCacheGet() || j;
-  c.euDrop = j.euDrop;
+  c.euDrop = chosenEu;
   dropCacheSet(c);
-  if (isEuDropFresh(j.euDrop.date)) {
+  if (isEuDropFresh(chosenEu.date)) {
     if (document.getElementById("chkAutoEu")?.checked) syncEuTargets({ onlyIfFresh: true });
-    log("오늘 EU 실측 로드 완료 (" + j.euDrop.date + ", " + j.euDrop.items.length + "개)", "q");
+    log("오늘 EU 실측 로드 완료 (" + chosenEu.date + ", " + chosenEu.items.length + "개)", "q");
   } else {
-    log("최신 저장본 로드됨 (직전 EU " + j.euDrop.date + ", " + j.euDrop.items.length + "개) — 목요일 20:10 KST 이후 Mac 자동수집으로 갱신됩니다");
+    log("최신 저장본 로드됨 (직전 EU " + chosenEu.date + ", " + chosenEu.items.length + "개) — 목요일 20:10 KST 이후 Mac 자동수집으로 갱신됩니다");
   }
 };
 
@@ -2482,14 +2587,14 @@ document.getElementById("btnScript").onclick = () => {
   a.download = "supreme-cop.user.js"; a.click();
 };
 
-// Live validation on profile & timing inputs
+// Live validation + debounced save on profile & timing inputs
 for (const k of F) {
   const el = document.getElementById(k);
-  if (el) el.addEventListener("input", () => { if (k === "cardNumber") updateCardMask(); renderPreflight(); });
+  if (el) el.addEventListener("input", () => { if (k === "cardNumber") updateCardMask(); renderPreflight(); scheduleSave(); });
 }
 for (const k of ["atcDelay","chkDelay","minSubmit","rampStart","pollFast","jitter"]) {
   const el = document.getElementById(k);
-  if (el) el.addEventListener("input", () => renderPreflight());
+  if (el) el.addEventListener("input", () => { renderPreflight(); scheduleSave(); });
 }
 
 window.addTargetFromName = addTargetFromName;
@@ -2504,7 +2609,7 @@ setMarket("KR");
 (async () => {
   for (let t = 0; t < 4; t++){
     await sleep(1500 + t * 1500);
-    if (S.items.length) return;
+    if (S.items.length || S.market !== "KR") return;
     await loadList("full");
   }
 })();

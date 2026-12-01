@@ -45,11 +45,23 @@ function parseItems(html) {
 function decodeEntities(s) {
   return String(s || "")
     .replace(/&amp;/g, "&")
-    .replace(/&#39;|&#x27;/g, "'")
-    .replace(/&quot;/g, '"')
-    .replace(/&reg;/g, "®")
-    .replace(/&trade;/g, "™")
-    .replace(/&nbsp;/g, " ")
+    .replace(/&#39;|&#x27;|&apos;|&rsquo;|&lsquo;/gi, "'")
+    .replace(/&quot;|&ldquo;|&rdquo;/gi, '"')
+    .replace(/&ndash;|&mdash;/gi, "-")
+    .replace(/&reg;/gi, "®")
+    .replace(/&trade;/gi, "™")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&#(\d+);/g, (_, d) => {
+      const cp = Number(d);
+      return cp >= 32 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => {
+      const cp = parseInt(h, 16);
+      return cp >= 32 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, "-")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -57,15 +69,17 @@ function decodeEntities(s) {
 function parseTimeSec(label) {
   const s = String(label || "").trim();
   let sec = 0;
+  const hh = s.match(/(\d+)\s*h/i);
   const mm = s.match(/(\d+)\s*m/i);
   const ss = s.match(/(\d+)\s*s/i);
+  if (hh) sec += Number(hh[1]) * 3600;
   if (mm) sec += Number(mm[1]) * 60;
   if (ss) sec += Number(ss[1]);
   return sec || 99999;
 }
 
 function euKwOf(name, color) {
-  const tok = (s) => String(s || "").replace(/[®™]/g, "").replace(/\s+/g, " ").trim().toLowerCase().split(" ").filter(Boolean);
+  const tok = (s) => String(s || "").replace(/[®™]/g, "").trim().toLowerCase().split(/[\s/]+/).filter(Boolean);
   const seen = new Set();
   const toks = [];
   for (const w of [...tok(name).slice(0, 12), ...tok(color)]) {
@@ -174,7 +188,17 @@ async function main() {
   const prev = JSON.parse(await fs.readFile("droplist.json", "utf8").catch(() => "null"));
   const euRes = await fetchEuDrop(SEASON);
   const euFresh = euRes.data;
-  const euDrop = euFresh || prev?.euDrop || null;
+  let euDrop = euFresh || prev?.euDrop || null;
+  if (euFresh && prev?.euDrop && euFresh.date === prev.euDrop.date && Array.isArray(prev.euDrop.items) && euFresh.items.length < prev.euDrop.items.length) {
+    const seen = new Set(euFresh.items.map((it) => `${it.name.toLowerCase()}||${(it.color || "").toLowerCase()}`));
+    const merged = [...euFresh.items];
+    for (const oldIt of prev.euDrop.items) {
+      const k = `${String(oldIt.name || "").toLowerCase()}||${String(oldIt.color || "").toLowerCase()}`;
+      if (!seen.has(k)) { seen.add(k); merged.push(oldIt); }
+    }
+    merged.sort((a, b) => (a.fastestSec || 99999) - (b.fastestSec || 99999) || String(a.name || "").localeCompare(String(b.name || "")));
+    euDrop = Object.assign({}, euFresh, { items: merged });
+  }
 
   const now = {
     season: SEASON,

@@ -1,6 +1,7 @@
 // panel.src.html + dist 유저스크립트 -> index.html (AES-256-GCM, 매번 새 salt/IV)
 // 실행: COP_PW='...' node scripts/build-panel.mjs
 import fs from "node:fs";
+import { execSync } from "node:child_process";
 import { webcrypto as C } from "node:crypto";
 
 const PW = process.env.COP_PW;
@@ -8,9 +9,22 @@ if (!PW) {
   console.error("COP_PW 환경변수가 필요합니다. 예: COP_PW='...' node scripts/build-panel.mjs");
   process.exit(1);
 }
-const html = fs.readFileSync("panel.src.html", "utf8");
+let html = fs.readFileSync("panel.src.html", "utf8");
 const code = fs.readFileSync("dist/supreme-cop.latest.user.js", "utf8");
 let out = fs.readFileSync("index.html", "utf8");
+
+// Inject build tag (userscript version + git short SHA + KST timestamp) without touching COP_PW or panel.src.html
+const usVer = (code.match(/@version\s+([^\s]+)/) || [])[1] || "dev";
+let shortSha = "local";
+try { shortSha = execSync("git rev-parse --short HEAD", { encoding: "utf8" }).trim() || "local"; } catch {}
+const kstParts = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Seoul", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
+}).formatToParts(new Date());
+const kp = Object.fromEntries(kstParts.map((p) => [p.type, p.value]));
+const buildTag = `v${usVer} · ${shortSha} ${kp.month}-${kp.day} ${kp.hour}:${kp.minute} KST`;
+html = html.replace('const PANEL_BUILD = "LOCAL";', `const PANEL_BUILD = ${JSON.stringify(buildTag)};`);
+html = html.replace('<span class="brand-ver" id="buildVerBadge" title="패널 빌드 버전">LOCAL</span>',
+  `<span class="brand-ver" id="buildVerBadge" title="패널 빌드 버전">${buildTag}</span>`);
 
 const b64 = (u8) => Buffer.from(u8).toString("base64");
 const salt = C.getRandomValues(new Uint8Array(16));
