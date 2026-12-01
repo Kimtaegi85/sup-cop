@@ -2,7 +2,7 @@
  "season": "fw26",
  "week": 16,
  "upcoming": false,
- "updated": "2026-12-01T06:48:23.405Z",
+ "updated": "2026-12-01T12:08:05.533Z",
  "source": "drops.gg",
  "items": [
   {
@@ -109,6 +109,339 @@
    "name": "Studded Leather Lighter Holder",
    "href": "/archives/fw26/week-16/studded-leather-lighter-holder",
    "img": "https://media.drops.gg/file/drops-media/datadump/fall-winter2026/Studded%20Leather%20Lighter%20Holder/image_1.jpg"
+  },
+  {
+   "name": "Supreme®/Lambretta X300",
+   "href": "/archives/fw26/week-16/supreme®-lambretta-x300",
+   "img": "https://media.drops.gg/file/drops-media/datadump/fall-winter2026/SupremeLambretta%20X300/image_1.jpg"
   }
- ]
+ ],
+ "euDrop": {
+  "season": "fall-winter2026",
+  "date": "2026-11-27",
+  "updated": "2026-12-01T12:08:05.531Z",
+  "source": "supremecommunity-eu",
+  "items": [
+   {
+    "name": "Supreme®/The North Face® Bones Hooded Fleece Jacket",
+    "color": "Purple",
+    "img": "https://cdn.supremecommunity.com/supremecommunity/prod/sellout/jackets/Supreme-TheNorthFaceBonesHoodedFleeceJacket_Purple-XXLarge.jpg",
+    "fastest": "18s",
+    "fastestSec": 18,
+    "sizes": [
+     {
+      "size": "XXLarge",
+      "time": "18s"
+     },
+     {
+      "size": "XLarge",
+      "time": "1m 51s"
+     },
+     {
+      "size": "Medium",
+      "time": "1m 56s"
+     },
+     {
+      "size": "Large",
+      "time": "2m 21s"
+     },
+     {
+      "size": "Small",
+      "time": "3m 22s"
+     }
+    ],
+    "kw": "supreme/the|north|face|bones|hooded|fleece|jacket|purple"
+   },
+   {
+    "name": "Supreme®/The North Face® Bones Hooded Fleece Jacket",
+    "color": "Woodland Camo",
+    "img": "https://cdn.supremecommunity.com/supremecommunity/prod/sellout/jackets/Supreme-TheNorthFaceBonesHoodedFleeceJacket_WoodlandCamo-XXLarge.jpg",
+    "fastest": "22s",
+    "fastestSec": 22,
+    "sizes": [
+     {
+      "size": "XXLarge",
+      "time": "22s"
+     },
+     {
+      "size": "Medium",
+      "time": "1m 1s"
+     },
+     {
+      "size": "Large",
+      "time": "1m 21s"
+     },
+     {
+      "size": "XLarge",
+      "time": "1m 26s"
+     },
+     {
+      "size": "Small",
+      "time": "2m 6s"
+     }
+    ],
+    "kw": "supreme/the|north|face|bones|hooded|fleece|jacket|woodland|camo"
+   },
+   {
+    "name": "Supreme®/The North Face® Bones Mountain Jacket",
+    "color": "Yellow",
+    "img": "https://cdn.supremecommunity.com/supremecommunity/prod/sellout/jackets/Supreme-TheNorthFaceBonesMountainJacket_Yellow-XXLarge.jpg",
+    "fastest": "26s",
+    "fastestSec": 26,
+    "sizes": [
+     {
+      "size": "XXLarge",
+      "time": "26s"
+     },
+     {
+      "size": "XLarge",
+      "time": "2m 16s"
+     },
+     {
+      "size": "Large",
+      "time": "3m 36s"
+     }
+    ],
+    "kw": "supreme/the|north|face|bones|mountain|jacket|yellow"
+   },
+   {
+    "name": "Supreme®/The North Face® Bones Mountain Jacket",
+    "color": "Blue",
+    "img": "https://cdn.supremecommunity.com/supremecommunity/prod/sellout/jackets/Supreme-TheNorthFaceBonesMountainJacket_Blue-Medium.jpg",
+    "fastest": "56s",
+    "fastestSec": 56,
+    "sizes": [
+     {
+      "size": "Medium",
+      "time": "56s"
+     },
+     {
+      "size": "XXLarge",
+      "time": "2m 36s"
+     },
+     {
+      "size": "XLarge",
+      "time": "3m 39s"
+     },
+     {
+      "size": "Large",
+      "time": "3m 54s"
+     },
+     {
+      "size": "Small",
+      "time": "4m 1s"
+     }
+    ],
+    "kw": "supreme/the|north|face|bones|mountain|jacket|blue"
+   },
+   {
+    "name": "Supreme®/The North Face® Bones Mountain Jacket",
+    "color": "Black",
+    "img": "https://cdn.supremecommunity.com/supremecommunity/prod/sellout/jackets/Supreme-TheNorthFaceBonesMountainJacket_Black-XXLarge.jpg",
+    "fastest": "1m 11s",
+    "fastestSec": 71,
+    "sizes": [
+     {
+      "size": "XXLarge",
+      "time": "1m 11s"
+     }
+    ],
+    "kw": "supreme/the|north|face|bones|mountain|jacket|black"
+   },
+   {
+    "name": "Supreme®/The North Face® Bones Hooded Fleece Jacket",
+    "color": "Black",
+    "img": "https://cdn.supremecommunity.com/supremecommunity/prod/sellout/jackets/Supreme-TheNorthFaceBonesHoodedFleeceJacket_Black-XXLarge.jpg",
+    "fastest": "1m 16s",
+    "fastestSec": 76,
+    "sizes": [
+     {
+      "size": "XXLarge",
+      "time": "1m 16s"
+     },
+     {
+      "size": "Large",
+      "time": "1m 46s"
+     },
+     {
+      "size": "Medium",
+      "time": "2m 12s"
+     },
+     {
+      "size": "XLarge",
+      "time": "3m 42s"
+     },
+     {
+      "size": "Small",
+      "time": "4m 10s"
+     }
+    ],
+    "kw": "supreme/the|north|face|bones|hooded|fleece|jacket|black"
+   },
+   {
+    "name": "Supreme®/The North Face® Bones Etip™ Gloves",
+    "color": "Black",
+    "img": "https://cdn.supremecommunity.com/supremecommunity/prod/sellout/accessories/Supreme-TheNorthFaceBonesEtipGloves_Black-Medium.jpg",
+    "fastest": "1m 25s",
+    "fastestSec": 85,
+    "sizes": [
+     {
+      "size": "Large",
+      "time": "1m 25s"
+     },
+     {
+      "size": "Medium",
+      "time": "1m 26s"
+     },
+     {
+      "size": "XLarge",
+      "time": "1m 52s"
+     },
+     {
+      "size": "Small",
+      "time": "2m 11s"
+     }
+    ],
+    "kw": "supreme/the|north|face|bones|etip|gloves|black"
+   },
+   {
+    "name": "Supreme®/The North Face® Bones Mountain Pant",
+    "color": "Yellow",
+    "img": "https://cdn.supremecommunity.com/supremecommunity/prod/sellout/pants/Supreme-TheNorthFaceBonesMountainPant_Yellow-XXLarge.jpg",
+    "fastest": "1m 30s",
+    "fastestSec": 90,
+    "sizes": [
+     {
+      "size": "XLarge",
+      "time": "1m 30s"
+     },
+     {
+      "size": "Large",
+      "time": "2m 31s"
+     }
+    ],
+    "kw": "supreme/the|north|face|bones|mountain|pant|yellow"
+   },
+   {
+    "name": "Plaid Wool Suit",
+    "color": "Black",
+    "img": "https://cdn.supremecommunity.com/supremecommunity/prod/sellout/shirts/PlaidWoolSuit_Black-XXLarge.jpg",
+    "fastest": "1m 37s",
+    "fastestSec": 97,
+    "sizes": [
+     {
+      "size": "XLarge",
+      "time": "1m 37s"
+     }
+    ],
+    "kw": "plaid|wool|suit|black"
+   },
+   {
+    "name": "Plaid Wool Suit",
+    "color": "Tartan",
+    "img": "https://cdn.supremecommunity.com/supremecommunity/prod/sellout/shirts/PlaidWoolSuit_Tartan-XXLarge.jpg",
+    "fastest": "3m 1s",
+    "fastestSec": 181,
+    "sizes": [
+     {
+      "size": "XLarge",
+      "time": "3m 1s"
+     }
+    ],
+    "kw": "plaid|wool|suit|tartan"
+   },
+   {
+    "name": "Supreme®/The North Face® Bones Nuptse Jacket",
+    "color": "Yellow",
+    "img": "https://cdn.supremecommunity.com/supremecommunity/prod/sellout/jackets/Supreme-TheNorthFaceBonesNuptseJacket_Yellow-XXLarge.jpg",
+    "fastest": "3m 31s",
+    "fastestSec": 211,
+    "sizes": [
+     {
+      "size": "XXLarge",
+      "time": "3m 31s"
+     }
+    ],
+    "kw": "supreme/the|north|face|bones|nuptse|jacket|yellow"
+   },
+   {
+    "name": "Supreme®/The North Face® Bones Etip™ Gloves",
+    "color": "Red",
+    "img": "https://cdn.supremecommunity.com/supremecommunity/prod/sellout/accessories/Supreme-TheNorthFaceBonesEtipGloves_Red-XLarge.jpg",
+    "fastest": "4m 17s",
+    "fastestSec": 257,
+    "sizes": [
+     {
+      "size": "XLarge",
+      "time": "4m 17s"
+     }
+    ],
+    "kw": "supreme/the|north|face|bones|etip|gloves|red"
+   },
+   {
+    "name": "Supreme®/The North Face® Bones Etip™ Gloves",
+    "color": "Yellow",
+    "img": "https://cdn.supremecommunity.com/supremecommunity/prod/sellout/accessories/Supreme-TheNorthFaceBonesEtipGloves_Yellow-Small.jpg",
+    "fastest": "4m 21s",
+    "fastestSec": 261,
+    "sizes": [
+     {
+      "size": "Small",
+      "time": "4m 21s"
+     },
+     {
+      "size": "Large",
+      "time": "4m 46s"
+     },
+     {
+      "size": "Medium",
+      "time": "4m 57s"
+     }
+    ],
+    "kw": "supreme/the|north|face|bones|etip|gloves|yellow"
+   },
+   {
+    "name": "Supreme®/The North Face® Bones Lightweight Balaclava",
+    "color": "Black",
+    "img": "https://cdn.supremecommunity.com/supremecommunity/prod/sellout/hats/Supreme-TheNorthFaceBonesLightweightBalaclava_Black-OS.jpg",
+    "fastest": "4m 28s",
+    "fastestSec": 268,
+    "sizes": [
+     {
+      "size": "OS",
+      "time": "4m 28s"
+     }
+    ],
+    "kw": "supreme/the|north|face|bones|lightweight|balaclava|black"
+   },
+   {
+    "name": "Supreme®/The North Face® Bones Nuptse Jacket",
+    "color": "Black",
+    "img": "https://cdn.supremecommunity.com/supremecommunity/prod/sellout/jackets/Supreme-TheNorthFaceBonesNuptseJacket_Black-XXLarge.jpg",
+    "fastest": "4m 32s",
+    "fastestSec": 272,
+    "sizes": [
+     {
+      "size": "XXLarge",
+      "time": "4m 32s"
+     }
+    ],
+    "kw": "supreme/the|north|face|bones|nuptse|jacket|black"
+   },
+   {
+    "name": "New Era® Rhinestone Big Logo Beanie",
+    "color": "Pink",
+    "img": "https://cdn.supremecommunity.com/supremecommunity/prod/sellout/hats/NewEraRhinestoneBigLogoBeanie_Pink-OS.jpg",
+    "fastest": "5m 3s",
+    "fastestSec": 303,
+    "sizes": [
+     {
+      "size": "OS",
+      "time": "5m 3s"
+     }
+    ],
+    "kw": "new|era|rhinestone|big|logo|beanie|pink"
+   }
+  ]
+ }
 }

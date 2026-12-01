@@ -312,4 +312,46 @@ assert.ok(badUS.missing.includes("전화"));
 assert.ok(badUS.warnings.includes("US 주코드 2자리"));
 assert.ok(badUS.warnings.includes("US 우편번호 5자리"));
 
-console.log(`selftest ok (${cases.length} target cases, ${sizePairs.length} sizes, delayFor, myState, timing, boot/migrations, US checkout/PayPal/shipping/helper v2.7/syncOnly/preflight/security guards, panel syntax)`);
+// 16. EU 선행 실측 파서(fetch-droplist.mjs) + 당일 fresh 판정 및 Virgil/Box Logo 자동 매칭(panel.src.html)
+const fdSrc = fs.readFileSync("scripts/fetch-droplist.mjs", "utf8");
+const parseEu = build(fdSrc, /\/\* eu-parse \*\/[\s\S]*?\nfunction parseEuSellout[\s\S]*?\n\}\n/, "parseEuSellout")();
+const fakeEuHtml = `
+  <div class="st-row" data-item="a"><img src="https://cdn.example/1.jpg"><div class="st-row-info"><span class="st-row-name">Supreme&reg;/Virgil Abloh Box Logo Hooded Sweatshirt</span><span class="st-row-meta"><span>White</span><span>XLarge</span></span></div><span class="st-row-time"><span class="time-badge">25s</span></span></div>
+  <div class="st-row" data-item="a"><img src="https://cdn.example/1.jpg"><div class="st-row-info"><span class="st-row-name">Supreme&reg;/Virgil Abloh Box Logo Hooded Sweatshirt</span><span class="st-row-meta"><span>White</span><span>XXLarge</span></span></div><span class="st-row-time"><span class="time-badge">14s</span></span></div>
+  <div class="st-row" data-item="b"><img src="https://cdn.example/2.jpg"><div class="st-row-info"><span class="st-row-name">Washed Box Logo Hooded Sweatshirt</span><span class="st-row-meta"><span>Black</span><span>Large</span></span></div><span class="st-row-time"><span class="time-badge">1m 10s</span></span></div>
+  <div class="st-row" data-item="c"><img src="https://cdn.example/3.jpg"><div class="st-row-info"><span class="st-row-name">Supreme&reg;/The North Face&reg; Bones Hooded Fleece Jacket</span><span class="st-row-meta"><span>Woodland Camo</span><span>XXLarge</span></span></div><span class="st-row-time"><span class="time-badge">22s</span></span></div>
+`;
+const euParsed = parseEu(fakeEuHtml);
+assert.equal(euParsed.length, 3, "동일 (name, color) 은 하나로 병합");
+assert.equal(euParsed[0].fastest, "14s", "최단 품절순 정렬");
+assert.equal(euParsed[0].name, "Supreme®/Virgil Abloh Box Logo Hooded Sweatshirt");
+assert.equal(euParsed[0].color, "White");
+assert.ok(euParsed[1].kw.endsWith("|woodland|camo"), "긴 협업 상품명에서도 2단어 색상이 잘리지 않고 유지되어야 함");
+
+const mkEuMatch = build(ph, /\/\* eu-match \*\/[\s\S]*?\nfunction matchEuTargets[\s\S]*?\n\}\n/, "{ isEuDropFresh, matchEuTargets }", ["parseTgt", "normText", "kwOf"]);
+const kwOfPh = build(ph, /function kwOf\(name\)\{[\s\S]*?\n\}/, "kwOf")();
+const normTextPh = build(ph, /function normText\(s\)\{[\s\S]*?\n\}/, "normText")();
+const { isEuDropFresh, matchEuTargets } = mkEuMatch(parsePh, normTextPh, kwOfPh);
+assert.equal(isEuDropFresh("2026-12-03", Date.parse("2026-12-03T16:00:00Z")), true, "목요일 US 드랍 직전(EU +5h)은 당일 실측으로 판정");
+assert.equal(isEuDropFresh("2026-11-27", Date.parse("2026-12-01T12:00:00Z")), false, "지난주 EU 실측은 자동 반영 차단");
+// Virgil Abloh 가 Washed Box Logo (White) 로 올라온 경우도 자동 매칭 확인
+const euCaseA = [
+  { name: "New Era® Box Logo Beanie", color: "White", fastest: "9s", fastestSec: 9, kw: "new|era|box|logo|beanie|white" },
+  { name: "Washed Box Logo Hooded Sweatshirt", color: "White", fastest: "16s", fastestSec: 16, kw: "washed|box|logo|hooded|sweatshirt|white" },
+];
+const mA = matchEuTargets(["virgil|box|logo;;L|XL"], euCaseA);
+assert.equal(mA.length, 1);
+assert.equal(mA[0].line, "washed|box|logo|hooded|sweatshirt|white;;L|XL");
+const mA2 = matchEuTargets(["box|logo|white;;L|XL"], euCaseA);
+assert.equal(mA2[0].line, "washed|box|logo|hooded|sweatshirt|white;;L|XL", "의류 사이즈(L|XL) 타깃은 더 빨리 품절된 Beanie 를 오매칭하면 안 됨");
+// 별도 Pan-African 타이틀 + 비니 동시 출현 시 각각 정확 매칭 확인
+const euCaseB = [
+  { name: "Pan-African Flag Box Logo Sweatshirt", color: "White", fastest: "12s", fastestSec: 12, kw: "pan-african|flag|box|logo|sweatshirt|white" },
+  { name: "Virgil Abloh Beanie", color: "Black", fastest: "20s", fastestSec: 20, kw: "virgil|abloh|beanie|black" },
+];
+const mB = matchEuTargets(["virgil|abloh;;L|XL", "virgil|beanie;;"], euCaseB);
+assert.equal(mB.length, 2);
+assert.equal(mB[0].line, "pan-african|flag|box|logo|sweatshirt|white;;L|XL");
+assert.equal(mB[1].line, "virgil|abloh|beanie|black;;");
+
+console.log(`selftest ok (${cases.length} target cases, ${sizePairs.length} sizes, delayFor, myState, timing, boot/migrations, US checkout/PayPal/shipping/helper v2.7/syncOnly/preflight/security/EU-auto guards, panel syntax)`);

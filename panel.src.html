@@ -382,6 +382,24 @@
           <textarea id="targets" rows="3" placeholder="예: box|logo;;L|XL"></textarea>
         </section>
 
+        <section id="secEuDrop">
+          <div class="sec-hd">
+            <h2>EU 선행 드랍 실측 <span class="pill" id="euDropBadge">대기</span></h2>
+            <div class="row" style="margin:0">
+              <label style="display:flex;align-items:center;gap:4px;margin:0;font-size:11px;cursor:pointer;color:var(--txt)">
+                <input id="chkAutoEu" type="checkbox" checked style="width:auto;margin:0"> 당일 EU 실명 자동 반영
+              </label>
+              <button id="btnEuSyncNow" class="xs primary" title="현재 타깃에 오늘 EU 실측 상품명·색상 1순위 추가">실명 반영</button>
+              <button id="btnEuRefresh" class="xs" title="droplist.json 및 SupremeCommunity EU 갱신">EU 갱신</button>
+            </div>
+          </div>
+          <div class="row" style="margin:0 0 8px">
+            <input id="euFilter" data-no-mijeong="1" placeholder="EU 실측 검색 (예: box logo, white, virgil…)" style="flex:1">
+          </div>
+          <div id="euDropList" style="max-height:190px;overflow:auto;display:flex;flex-direction:column;gap:5px"></div>
+          <p class="muted" id="euDropNote" style="margin:7px 0 0;font-size:11px">목요일 20:00 KST EU 드랍 후 GitHub Actions 가 정확한 Shopify 상품명·색상·품절속도를 자동 수집해 US 드랍(금 01:00) 전에 반영합니다.</p>
+        </section>
+
         <section>
           <div class="sec-hd">
             <h2>실행 컨트롤 (EXECUTION DOCK)</h2>
@@ -648,7 +666,7 @@ const DEF_DELAY = { v: 2, atc: 350, chk: 350, jit: 25, pollSlow: 8000, pollFast:
 const S = {
   market: "KR", cfg: load(), items: [], auto: null, watch: null,
   queue: 0, busy: false, geoUS: false, known: new Set(), pick: {}, booted: false,
-  watchGen: 0, listGen: 0, catFilter: "all", geoRtt: null, geoChecked: false, geoErr: "",
+  watchGen: 0, listGen: 0, catFilter: "all", geoRtt: null, geoChecked: false, geoErr: "", euDrop: null,
 };
 
 /* panel-load */
@@ -1255,6 +1273,9 @@ document.getElementById("btnCopyLaunch").onclick = async () => {
 };
 
 function preSyncStore(){
+  if (S.market === "US" && S.euDrop && document.getElementById("chkAutoEu")?.checked) {
+    syncEuTargets({ onlyIfFresh: true });
+  }
   readForm();
   const payload = Object.assign({
     profile: profilePayload(),
@@ -1493,33 +1514,228 @@ async function fetchDroplistDirect(){
   throw new Error("이번 주 리스트가 아직 없음");
 }
 
+/* eu-match */
+function isEuDropFresh(dateStr, nowMs){
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || ""))) return false;
+  // EU 드랍(목 11:00 UTC) ~ US 드랍(금 04:00 UTC = 목 23:00 NY) + 여유 구간(총 -12h ~ +30h)
+  const euDropUtc = Date.parse(dateStr + "T11:00:00Z");
+  if (!Number.isFinite(euDropUtc)) return false;
+  const diffH = ((nowMs ?? Date.now()) - euDropUtc) / 3600e3;
+  return diffH >= -12 && diffH <= 30;
+}
+
+function euTargetLineOf(it, sizes){
+  const kw = it.kw || kwOf((it.name || "") + (it.color ? " " + it.color : ""));
+  const sz = Array.isArray(sizes) ? sizes.join("|") : String(sizes || "").trim();
+  return [kw, "", sz].join(";");
+}
+
+function matchEuTargets(lines, euItems){
+  if (!Array.isArray(lines) || !lines.length || !Array.isArray(euItems) || !euItems.length) return [];
+  const STOP = new Set(["supreme", "hooded", "sweatshirt", "hoodie", "jacket", "shirt", "tee", "pant", "beanie", "hat", "cap", "top", "new", "era"]);
+  const existing = new Set(lines.map((l) => l.trim().toLowerCase()));
+  const additions = [];
+  for (const raw of lines) {
+    const t = parseTgt(raw);
+    if (!t || (t.handles && t.handles.length) || !t.kw.length) continue;
+    const toks = t.kw.flatMap((k) => normText(k).split(" ").filter(Boolean));
+    const wantsVirgil = toks.some((w) => /^(virgil|abloh|pan-african|african|mca)$/.test(w));
+    const wantsBogo = (toks.includes("box") && toks.includes("logo")) || toks.includes("bogo");
+    const wantColors = toks.filter((w) => /^(white|black|grey|gray|navy|pink|brown|yellow|burgundy|red|green|blue|purple|olive|camo|ash|heather|tan|cream)$/.test(w));
+    const wantsApparelSize = (t.sizes || []).some((s) => /^(xx?s|s|small|m|medium|l|large|x?x?l|xlarge|xxlarge)$/i.test(s));
+    const wantsAccessory = toks.some((w) => /^(beanie|cap|hat|balaclava|tee|shirt|pant|skate|deck|pin|bag|sock|keychain|mug|toy)$/.test(w));
+
+    let best = null, bestScore = 0;
+    for (const it of euItems) {
+      const nameN = normText(it.name);
+      const colN = normText(it.color);
+      const hay = (nameN + " " + colN).trim();
+      const isAccessory = /\b(beanie|hat|cap|balaclava|bag|deck|keychain|pin|sticker|mug|toy)\b/.test(nameN);
+      if (wantsApparelSize && isAccessory && !wantsAccessory) continue;
+      const exactAll = t.kw.every((k) => hay.includes(normText(k)));
+      let score = 0;
+      if (exactAll) {
+        score = 200 + (it.color && wantColors.length ? 10 : 0);
+      } else if (wantsVirgil && !wantsAccessory) {
+        if (/virgil|abloh|pan-african|african/.test(hay)) score = 120 + (wantsBogo && nameN.includes("box logo") ? 15 : 0);
+        else if (nameN.includes("box logo") && /hooded|sweatshirt/.test(nameN) && /^white\b/.test(colN)) score = 95;
+      } else if (wantsBogo && nameN.includes("box logo")) {
+        if (!wantColors.length || wantColors.some((c) => colN.includes(c))) score = 85;
+      } else {
+        const sig = toks.filter((w) => w.length >= 3 && !STOP.has(w));
+        if (sig.length >= 2) {
+          const hits = sig.filter((w) => hay.includes(w)).length;
+          if (hits >= Math.max(2, Math.ceil(sig.length * 0.7))) score = 60 + hits * 10;
+        }
+      }
+      if (score > bestScore || (score === bestScore && best && (it.fastestSec || 9999) < (best.fastestSec || 9999))) {
+        best = it;
+        bestScore = score;
+      }
+    }
+    if (!best || bestScore < 70) continue;
+    const line = euTargetLineOf(best, t.sizes);
+    if (existing.has(line.toLowerCase())) continue;
+    existing.add(line.toLowerCase());
+    additions.push({ line, item: best, from: raw });
+  }
+  return additions;
+}
+
+function renderEuDrop(eu){
+  S.euDrop = eu || null;
+  const badge = document.getElementById("euDropBadge");
+  const list = document.getElementById("euDropList");
+  const note = document.getElementById("euDropNote");
+  if (!list) return;
+  list.textContent = "";
+  if (!eu || !Array.isArray(eu.items) || !eu.items.length) {
+    if (badge) { badge.textContent = "미수집"; badge.className = "pill"; }
+    setMutedMsg(list, "EU 실측 데이터 대기 중 — 목요일 20:15 KST 이후 자동 수집되거나 'EU 갱신' 으로 즉시 가져옵니다.");
+    return;
+  }
+  const fresh = isEuDropFresh(eu.date);
+  if (badge) {
+    badge.textContent = (fresh ? "오늘 EU 실측 · " : "직전 EU · ") + eu.date + " (" + eu.items.length + "개)";
+    badge.className = "pill " + (fresh ? "ok" : "warn");
+  }
+  if (note) {
+    note.textContent = fresh
+      ? "오늘 EU 실측이 반영되었습니다! '+ US 타깃' 또는 '실명 반영' 으로 정확한 Shopify 상품명·색상을 1순위에 추가하세요."
+      : "직전 주차(" + eu.date + ") EU 실측 참고본입니다. 이번 주 목요일 20:00 KST 드랍 직후 자동 갱신됩니다.";
+  }
+  const q = normText(document.getElementById("euFilter")?.value || "");
+  const rows = eu.items.filter((it) => !q || normText(it.name + " " + it.color).includes(q)).slice(0, 40);
+  if (!rows.length) { setMutedMsg(list, "검색 결과 없음"); return; }
+  const frag = document.createDocumentFragment();
+  for (const it of rows) {
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:#0d1017";
+    const info = document.createElement("div");
+    info.style.cssText = "flex:1;min-width:0";
+    const nm = document.createElement("div");
+    nm.style.cssText = "font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
+    nm.textContent = it.name;
+    const sub = document.createElement("div");
+    sub.style.cssText = "display:flex;gap:6px;align-items:center;margin-top:2px;font-size:11px;color:var(--mut)";
+    if (it.color) {
+      const col = document.createElement("span");
+      col.className = "pill";
+      col.style.cssText = "font-size:10px;padding:1px 6px";
+      col.textContent = it.color;
+      sub.appendChild(col);
+    }
+    if (it.fastest) {
+      const tm = document.createElement("span");
+      tm.style.cssText = "font-family:ui-monospace,monospace;font-weight:700;color:" + ((it.fastestSec || 999) <= 45 ? "#f87171" : "#fbbf24");
+      tm.textContent = "EU " + it.fastest;
+      sub.appendChild(tm);
+    }
+    info.append(nm, sub);
+    const btn = document.createElement("button");
+    btn.className = "xs primary";
+    btn.textContent = "+ US 타깃";
+    btn.onclick = () => {
+      const sz = (document.getElementById("quickTgtSz")?.value || document.getElementById("dropSize")?.value || "").trim();
+      addTargetLine(euTargetLineOf(it, sz));
+    };
+    row.append(info, btn);
+    frag.appendChild(row);
+  }
+  list.appendChild(frag);
+}
+
+function syncEuTargets(opts){
+  const onlyIfFresh = !!(opts && opts.onlyIfFresh);
+  const eu = S.euDrop;
+  if (!eu || !Array.isArray(eu.items) || !eu.items.length) return 0;
+  if (onlyIfFresh && !isEuDropFresh(eu.date)) return 0;
+  const cur = targetLines();
+  const adds = matchEuTargets(cur, eu.items);
+  if (!adds.length) return 0;
+  writeTargets(adds.map((a) => a.line).concat(cur));
+  for (const a of adds) {
+    log("EU 실측 실명 1순위 반영: " + a.item.name + (a.item.color ? " (" + a.item.color + ")" : ""), "q");
+  }
+  return adds.length;
+}
+
+async function fetchEuDropDirect(){
+  const idxHtml = await jinaGet("https://www.supremecommunity.com/season/fall-winter2026/times/eu/");
+  const dates = [...new Set([...idxHtml.matchAll(/\/season\/fall-winter2026\/times\/eu\/(\d{4}-\d{2}-\d{2})\//g)].map((m) => m[1]))].sort().reverse();
+  if (!dates.length) throw new Error("EU 날짜 링크 없음");
+  const latest = dates[0];
+  const detHtml = await jinaGet("https://www.supremecommunity.com/season/fall-winter2026/times/eu/" + latest + "/");
+  const chunks = detHtml.split('<div class="st-row"').slice(1);
+  const byKey = new Map();
+  for (const ch of chunks) {
+    const seg = ch.slice(0, 2200);
+    const nameM = seg.match(/<span class="st-row-name">([^<]+)<\/span>/);
+    if (!nameM) continue;
+    const name = nameM[1].replace(/&amp;/g, "&").replace(/&#39;|&#x27;/g, "'").replace(/&reg;/g, "®").replace(/&trade;/g, "™").replace(/\s+/g, " ").trim();
+    const metaM = seg.match(/<span class="st-row-meta">[\s\S]*?<span>([^<]*)<\/span>[\s\S]*?<span>([^<]*)<\/span>/);
+    const color = metaM ? metaM[1].replace(/&amp;/g, "&").trim() : "";
+    const timeM = seg.match(/<span class="time-badge[^"]*">([^<]+)<\/span>/);
+    const time = timeM ? timeM[1].trim() : "";
+    const mm = time.match(/(\d+)\s*m/i), ss = time.match(/(\d+)\s*s/i);
+    const sec = (mm ? +mm[1] * 60 : 0) + (ss ? +ss[1] : 0) || 99999;
+    const key = name.toLowerCase() + "||" + color.toLowerCase();
+    let rec = byKey.get(key);
+    if (!rec) { rec = { name, color, fastest: time, fastestSec: sec, kw: kwOf(name + (color ? " " + color : "")) }; byKey.set(key, rec); }
+    if (sec < rec.fastestSec) { rec.fastestSec = sec; rec.fastest = time; }
+  }
+  const items = [...byKey.values()].sort((a, b) => a.fastestSec - b.fastestSec);
+  if (!items.length) throw new Error("EU 항목 파싱 실패");
+  return { season: "fall-winter2026", date: latest, updated: new Date().toISOString(), source: "supremecommunity-eu direct", items };
+}
+
 async function loadDroplist(opts){
   const force = !!(opts && opts.force);
   const cache = dropCacheGet();
   if (cache && !force) {
     renderDroplist(cache);
-    if (ageMs(cache) < 6 * 3600e3) return;
+    if (cache.euDrop) renderEuDrop(cache.euDrop);
   } else if (!cache) {
     emptyState();
   }
+  // droplist.json 은 항상 최신본을 확인해 GitHub Actions 의 시간별 EU 실측(euDrop) 갱신을 놓치지 않는다
   let file = null;
   try {
     const r = await fetch("droplist.json?t=" + Date.now(), { cache: "no-store" });
     if (r.ok) file = await r.json();
   } catch {}
   const best = [cache, file].filter(Boolean).sort((a, b) => Date.parse(b.updated || 0) - Date.parse(a.updated || 0))[0];
-  if (best && !force) renderDroplist(best);
+  const bestEu = [file?.euDrop, cache?.euDrop].filter(Boolean).sort((a, b) => Date.parse(b.updated || 0) - Date.parse(a.updated || 0))[0] || null;
+  if (best && !force) {
+    if (bestEu) best.euDrop = bestEu;
+    renderDroplist(best);
+    renderEuDrop(bestEu);
+    dropCacheSet(best);
+    if (S.market === "US" && document.getElementById("chkAutoEu")?.checked) syncEuTargets({ onlyIfFresh: true });
+  } else if (bestEu) {
+    renderEuDrop(bestEu);
+  }
   if (!force && best && ageMs(best) < 24 * 3600e3) return;
   if (force) setMutedMsg(document.getElementById("dropItems"), "drops.gg 에서 직접 받는 중…");
   try {
-    renderDroplist(await fetchDroplistDirect());
+    const d = await fetchDroplistDirect();
+    if (bestEu) d.euDrop = bestEu;
+    dropCacheSet(d);
+    renderDroplist(d);
   } catch (e) {
     if (!best) setMutedMsg(document.getElementById("dropItems"), "리스트 없음 (" + e.message + ")");
   }
 }
 
 function kwOf(name){
-  return name.replace(/®/g,"").replace(/\s+/g," ").trim().toLowerCase().split(" ").filter(Boolean).slice(0,6).join("|");
+  const seen = new Set();
+  const toks = [];
+  for (const w of String(name || "").replace(/[®™]/g,"").replace(/\s+/g," ").trim().toLowerCase().split(" ").filter(Boolean)) {
+    if (seen.has(w)) continue;
+    seen.add(w);
+    toks.push(w);
+  }
+  return toks.slice(0, 14).join("|");
 }
 function addTargetFromName(name, handle){
   const size = (document.getElementById("dropSize").value||"").trim();
@@ -2078,6 +2294,9 @@ function standbyTab(){
 }
 
 function armWithScript(){
+  if (S.market === "US" && S.euDrop && document.getElementById("chkAutoEu")?.checked) {
+    syncEuTargets({ onlyIfFresh: true });
+  }
   readForm();
   const tgs = targetsParsed();
   if (!tgs.length){ log("타깃을 먼저 입력하세요", "e"); return; }
@@ -2104,6 +2323,7 @@ async function setMarket(m){
   document.getElementById("lbZone").textContent = m === "KR" ? "주/도 코드" : "주 (예: DE)";
   document.getElementById("zone").placeholder = m === "KR" ? "KR-11" : "DE";
   loadForm(); stopAuto(); stopWatch(); render();
+  if (m === "US" && S.euDrop && document.getElementById("chkAutoEu")?.checked) syncEuTargets({ onlyIfFresh: true });
   await detectGeo();
   setMutedMsg(document.getElementById("items"), "불러오는 중…");
   await loadList("full");
@@ -2204,7 +2424,48 @@ document.getElementById("btnQuickTgtAdd").onclick = () => {
 };
 document.getElementById("btnBoxLogoPreset").onclick = () => {
   const sz = (document.getElementById("quickTgtSz").value || document.getElementById("dropSize").value || "L|XL").trim();
-  addTargetLine(["box|logo", "", sz].join(";"));
+  if (S.euDrop && isEuDropFresh(S.euDrop.date)) {
+    const bogo = S.euDrop.items.filter((it) => /virgil|abloh|pan-african|box logo/i.test(it.name) && /hooded|sweatshirt/i.test(it.name));
+    if (bogo.length) {
+      bogo.slice(0, 2).forEach((it) => addTargetLine(euTargetLineOf(it, sz)));
+      return;
+    }
+  }
+  addTargetLine(["virgil|box|logo", "", sz].join(";"));
+  addTargetLine(["washed|box|logo|hooded|white", "", sz].join(";"));
+};
+document.getElementById("euFilter").oninput = () => renderEuDrop(S.euDrop);
+document.getElementById("btnEuSyncNow").onclick = () => {
+  if (!S.euDrop || !S.euDrop.items?.length) { log("EU 실측 데이터가 아직 없습니다", "w"); return; }
+  const n = syncEuTargets({ onlyIfFresh: false });
+  log(n ? "EU 실측 실명 " + n + "건 1순위 반영 완료" : "현재 타깃과 일치하는 추가 EU 실명 항목이 없습니다");
+};
+document.getElementById("btnEuRefresh").onclick = async () => {
+  log("EU 실측 데이터 갱신 중…", "q");
+  try {
+    const r = await fetch("droplist.json?t=" + Date.now(), { cache: "no-store" });
+    if (r.ok) {
+      const j = await r.json();
+      if (j.euDrop && isEuDropFresh(j.euDrop.date)) {
+        renderEuDrop(j.euDrop);
+        const c = dropCacheGet() || j;
+        c.euDrop = j.euDrop; dropCacheSet(c);
+        if (document.getElementById("chkAutoEu")?.checked) syncEuTargets({ onlyIfFresh: true });
+        log("droplist.json 에서 오늘 EU 실측 로드 완료 (" + j.euDrop.date + ", " + j.euDrop.items.length + "개)", "q");
+        return;
+      }
+    }
+  } catch {}
+  try {
+    const eu = await fetchEuDropDirect();
+    renderEuDrop(eu);
+    const c = dropCacheGet() || { week: 0, items: [], updated: new Date().toISOString() };
+    c.euDrop = eu; dropCacheSet(c);
+    if (document.getElementById("chkAutoEu")?.checked) syncEuTargets({ onlyIfFresh: true });
+    log("SupremeCommunity EU 직접 수신 완료 (" + eu.date + ", " + eu.items.length + "개)", "q");
+  } catch (e) {
+    log("EU 직접 수신 실패: " + e.message, "e");
+  }
 };
 
 document.getElementById("btnCopyLog").onclick = async () => {

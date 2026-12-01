@@ -1,14 +1,26 @@
-// drops.gg 에서 다음/최근 주차 드랍리스트를 긁어 droplist.json 으로 저장한다.
-// GitHub Actions(미국 러너)에서 도니 CORS/지역 문제가 없다.
+// drops.gg 주차 드랍리스트 + SupremeCommunity EU 선행 실측(정확한 상품명·색상·품절속도)을
+// droplist.json 에 함께 저장한다. GitHub Actions(droplist.yml)에서 매시간 자동 실행.
 import fs from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 
-const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36";
+const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
 const SEASON = "fw26";
 
-async function get(url) {
-  const r = await fetch(url, { headers: { "user-agent": UA, accept: "text/html" } });
-  if (!r.ok) return null;
-  return await r.text();
+async function get(url, timeoutMs = 10000) {
+  try {
+    const r = await fetch(url, {
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        "user-agent": UA,
+        accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "accept-language": "en-US,en;q=0.9",
+      },
+    });
+    if (!r.ok) return null;
+    return await r.text();
+  } catch {
+    return null;
+  }
 }
 
 function parseItems(html) {
@@ -24,32 +36,160 @@ function parseItems(html) {
   return out;
 }
 
-const index = await get(`https://drops.gg/droplist`);
-const weeks = index
-  ? [...new Set([...index.matchAll(new RegExp(`/${SEASON}/week-(\\d+)`, "g"))].map(m => +m[1]))].sort((a, b) => b - a)
-  : [];
-const top = weeks.length ? weeks[0] + 1 : 12;
-
-let chosen = null;
-for (const w of [top, top - 1, top - 2]) {
-  if (w < 1) continue;
-  const html = await get(`https://drops.gg/${SEASON}/week-${w}`);
-  const items = parseItems(html);
-  if (items.length) { chosen = { week: w, items }; break; }
+/* eu-parse */
+function decodeEntities(s) {
+  return String(s || "")
+    .replace(/&amp;/g, "&")
+    .replace(/&#39;|&#x27;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&reg;/g, "®")
+    .replace(/&trade;/g, "™")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
-const prev = JSON.parse(await fs.readFile("droplist.json", "utf8").catch(() => "null"));
-const now = {
-  season: SEASON,
-  week: chosen ? chosen.week : (prev?.week ?? 0),
-  upcoming: !!(chosen && weeks.length && chosen.week === top),
-  updated: new Date().toISOString(),
-  source: "drops.gg",
-  items: chosen ? chosen.items : (prev?.items ?? []),
-};
-
-if (prev && JSON.stringify(prev.items) === JSON.stringify(now.items) && prev.week === now.week) {
-  now.updated = prev.updated;
+function parseTimeSec(label) {
+  const s = String(label || "").trim();
+  let sec = 0;
+  const mm = s.match(/(\d+)\s*m/i);
+  const ss = s.match(/(\d+)\s*s/i);
+  if (mm) sec += Number(mm[1]) * 60;
+  if (ss) sec += Number(ss[1]);
+  return sec || 99999;
 }
-await fs.writeFile("droplist.json", JSON.stringify(now, null, 1));
-console.log(`${now.week}주차 / ${now.items.length}개 / upcoming=${now.upcoming}`);
+
+function euKwOf(name, color) {
+  const tok = (s) => String(s || "").replace(/[®™]/g, "").replace(/\s+/g, " ").trim().toLowerCase().split(" ").filter(Boolean);
+  const seen = new Set();
+  const toks = [];
+  for (const w of [...tok(name).slice(0, 12), ...tok(color)]) {
+    if (seen.has(w)) continue;
+    seen.add(w);
+    toks.push(w);
+  }
+  return toks.join("|");
+}
+
+function parseEuSellout(html) {
+  if (!html) return [];
+  const chunks = html.split('<div class="st-row"').slice(1);
+  const byKey = new Map();
+  for (const ch of chunks) {
+    const seg = ch.slice(0, 2200);
+    const nameM = seg.match(/<span class="st-row-name">([^<]+)<\/span>/);
+    if (!nameM) continue;
+    const name = decodeEntities(nameM[1]);
+    if (!name) continue;
+    const metaM = seg.match(/<span class="st-row-meta">[\s\S]*?<span>([^<]*)<\/span>[\s\S]*?<span>([^<]*)<\/span>/);
+    const color = metaM ? decodeEntities(metaM[1]) : "";
+    const size = metaM ? decodeEntities(metaM[2]) : "";
+    const timeM = seg.match(/<span class="time-badge[^"]*">([^<]+)<\/span>/);
+    const time = timeM ? decodeEntities(timeM[1]) : "";
+    const sec = parseTimeSec(time);
+    const imgM = seg.match(/<img[^>]+src="(https:\/\/[^"]+)"/);
+    const img = imgM ? imgM[1] : "";
+
+    const key = `${name.toLowerCase()}||${color.toLowerCase()}`;
+    let rec = byKey.get(key);
+    if (!rec) {
+      rec = { name, color, img, fastest: time, fastestSec: sec, sizes: [], kw: euKwOf(name, color) };
+      byKey.set(key, rec);
+    }
+    if (sec < rec.fastestSec) {
+      rec.fastestSec = sec;
+      rec.fastest = time;
+    }
+    if (size && !rec.sizes.some((x) => x.size === size)) {
+      rec.sizes.push({ size, time, sec });
+    }
+  }
+  const items = [...byKey.values()].map((rec) => {
+    rec.sizes.sort((a, b) => a.sec - b.sec);
+    return {
+      name: rec.name,
+      color: rec.color,
+      img: rec.img,
+      fastest: rec.fastest,
+      fastestSec: rec.fastestSec,
+      sizes: rec.sizes.slice(0, 8).map(({ size, time }) => ({ size, time })),
+      kw: rec.kw,
+    };
+  });
+  items.sort((a, b) => a.fastestSec - b.fastestSec || a.name.localeCompare(b.name));
+  return items;
+}
+
+function seasonSlugOf(code) {
+  const m = String(code || "").toLowerCase().match(/^(fw|ss)(\d{2})$/);
+  if (!m) return "fall-winter2026";
+  return (m[1] === "fw" ? "fall-winter" : "spring-summer") + "20" + m[2];
+}
+
+async function fetchEuDrop(seasonCode) {
+  const slug = seasonSlugOf(seasonCode);
+  const idxUrl = `https://www.supremecommunity.com/season/${slug}/times/eu/`;
+  const idxHtml = await get(idxUrl);
+  if (!idxHtml) return null;
+  const re = new RegExp(`/season/${slug}/times/eu/(\\d{4}-\\d{2}-\\d{2})/`, "g");
+  const dates = [...new Set([...idxHtml.matchAll(re)].map((m) => m[1]))].sort().reverse();
+  if (!dates.length) return null;
+  const latest = dates[0];
+  const detHtml = await get(`https://www.supremecommunity.com/season/${slug}/times/eu/${latest}/`);
+  const items = parseEuSellout(detHtml);
+  if (!items.length) return null;
+  return {
+    season: slug,
+    date: latest,
+    updated: new Date().toISOString(),
+    source: "supremecommunity-eu",
+    items,
+  };
+}
+
+async function main() {
+  const index = await get("https://drops.gg/droplist");
+  const weeks = index
+    ? [...new Set([...index.matchAll(new RegExp(`/${SEASON}/week-(\\d+)`, "g"))].map((m) => +m[1]))].sort((a, b) => b - a)
+    : [];
+  const top = weeks.length ? weeks[0] + 1 : 12;
+
+  let chosen = null;
+  for (const w of [top, top - 1, top - 2]) {
+    if (w < 1) continue;
+    const html = await get(`https://drops.gg/${SEASON}/week-${w}`);
+    const items = parseItems(html);
+    if (items.length) { chosen = { week: w, items }; break; }
+  }
+
+  const prev = JSON.parse(await fs.readFile("droplist.json", "utf8").catch(() => "null"));
+  const euFresh = await fetchEuDrop(SEASON);
+  const euDrop = euFresh || prev?.euDrop || null;
+
+  const now = {
+    season: SEASON,
+    week: chosen ? chosen.week : (prev?.week ?? 0),
+    upcoming: !!(chosen && weeks.length && chosen.week === top),
+    updated: new Date().toISOString(),
+    source: "drops.gg",
+    items: chosen ? chosen.items : (prev?.items ?? []),
+    euDrop,
+  };
+
+  const sameItems = prev && JSON.stringify(prev.items) === JSON.stringify(now.items) && prev.week === now.week;
+  const sameEu = prev && prev.euDrop?.date === now.euDrop?.date &&
+    JSON.stringify(prev.euDrop?.items || []) === JSON.stringify(now.euDrop?.items || []);
+  if (sameItems && sameEu) {
+    now.updated = prev.updated;
+    if (now.euDrop && prev.euDrop?.updated) now.euDrop.updated = prev.euDrop.updated;
+  } else if (sameEu && now.euDrop && prev?.euDrop?.updated) {
+    now.euDrop.updated = prev.euDrop.updated;
+  }
+
+  await fs.writeFile("droplist.json", JSON.stringify(now, null, 1));
+  console.log(`${now.week}주차 / drops.gg ${now.items.length}개 / EU ${now.euDrop ? `${now.euDrop.date} (${now.euDrop.items.length}개)` : "없음"}`);
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  await main();
+}
