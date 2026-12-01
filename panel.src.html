@@ -314,6 +314,8 @@
           <div class="pf-sub" id="pfGeoSub">/meta.json RTT 측정</div>
           <div class="pf-act">
             <button id="btnPfGeo" class="xs">재측정</button>
+            <button id="btnMiniChrome" class="xs primary" title="OS 프록시 없이 us.supreme.com 만 US 프록시로 띄우는 격리 미니 Chrome 런처 다운로드">US 미니 Chrome (.command)</button>
+            <button id="btnCopyLaunch" class="xs" title="터미널 실행 명령 복사">명령 복사</button>
           </div>
         </div>
 
@@ -331,8 +333,9 @@
           <div class="pf-val" id="pfPayVal">미확인</div>
           <div class="pf-sub" id="pfPaySub">드랍 전 로그인 유지 확인</div>
           <div class="pf-act">
-            <button id="btnCheckPP" class="xs primary">PayPal 세션 확인</button>
-            <button id="btnManualPP" class="xs">직접 확인 완료</button>
+            <button id="btnLoginPP" class="xs primary" title="opener/리퍼러 없는 깨끗한 일반 탭에서 PayPal 로그인">1. 일반 탭 로그인</button>
+            <button id="btnCheckPP" class="xs">2. 세션 확인</button>
+            <button id="btnManualPP" class="xs">수동 완료</button>
           </div>
         </div>
 
@@ -1052,10 +1055,16 @@ function renderPreflight(){
 
   // 3. PayPal (US) / KakaoPay+3DS (KR)
   const ppTitle = document.getElementById("pfPayTitle");
+  const btnLoginPP = document.getElementById("btnLoginPP");
   const btnPP = document.getElementById("btnCheckPP");
   const btnManPP = document.getElementById("btnManualPP");
+  const btnMini = document.getElementById("btnMiniChrome");
+  const btnCopyL = document.getElementById("btnCopyLaunch");
+  if (btnMini) btnMini.style.display = S.market === "US" ? "" : "none";
+  if (btnCopyL) btnCopyL.style.display = S.market === "US" ? "" : "none";
   if (S.market === "US") {
     if (ppTitle) ppTitle.textContent = "3. PayPal 세션 캐시";
+    if (btnLoginPP) btnLoginPP.style.display = "";
     if (btnPP) btnPP.style.display = "";
     if (btnManPP) btnManPP.style.display = "";
     const pp = getPPCache();
@@ -1067,12 +1076,13 @@ function renderPreflight(){
         (pp.manual ? "수동 확인" : "PayPal 세션 정상") + (stale ? " (3시간 경과 — 재확인 권장)" : " · One-Touch 준비됨"));
       if (!stale) passCount++;
     } else if (pp && pp.loggedIn === false) {
-      setCardState("pfPayCard", "pfPaySt", "err", "ERR", "로그인 필요", "PayPal 세션이 만료됨 — 팝업에서 로그인하세요");
+      setCardState("pfPayCard", "pfPaySt", "err", "ERR", "로그인 필요", "먼저 '1. 일반 탭 로그인' 으로 로그인 후 '2. 세션 확인' 클릭");
     } else {
-      setCardState("pfPayCard", "pfPaySt", "warn", "WARN", "세션 미확인", "드랍 전 'PayPal 세션 확인' 으로 로그인 유지 점검");
+      setCardState("pfPayCard", "pfPaySt", "warn", "WARN", "세션 미확인", "미니 Chrome 에서 '1. 일반 탭 로그인' → '2. 세션 확인'");
     }
   } else {
     if (ppTitle) ppTitle.textContent = "3. 국내 결제 · 3DS 준비";
+    if (btnLoginPP) btnLoginPP.style.display = "none";
     if (btnPP) btnPP.style.display = "none";
     if (btnManPP) btnManPP.style.display = "none";
     if (pv.cardOk) {
@@ -1198,16 +1208,50 @@ window.addEventListener("message", (ev) => {
   }
 });
 
+document.getElementById("btnLoginPP").onclick = () => {
+  window.open("https://www.paypal.com/signin", "_blank", "noopener,noreferrer");
+  log("PayPal 일반 탭(noopener) 열림 — 로그인 후 '2. 세션 확인' 클릭", "q");
+};
 document.getElementById("btnCheckPP").onclick = () => {
   const url = "https://www.paypal.com/myaccount/summary#cop-ppcheck&origin=" + encodeURIComponent(location.origin);
   const pop = window.open(url, "cop-ppcheck", "popup,width=520,height=660,left=120,top=60");
   if (!pop) { log("PayPal 팝업이 차단되었습니다. 브라우저 팝업 허용 후 다시 누르세요.", "e"); return; }
-  log("PayPal 세션 확인 창 열림 — 로그인 확인 후 자동 반영됩니다", "q");
+  log("PayPal 세션 확인 창 열림 — 이미 로그인돼 있으면 자동 확인 후 닫힙니다", "q");
 };
 document.getElementById("btnManualPP").onclick = () => {
   try { localStorage.setItem("cop.ppCache", JSON.stringify({ loggedIn: true, manual: true, ts: Date.now() })); } catch {}
   log("PayPal 세션 수동 확인 완료로 기록됨");
   renderPreflight();
+};
+document.getElementById("btnMiniChrome").onclick = async () => {
+  const fallbackPac = 'function FindProxyForURL(url,host){if(host==="us.supreme.com"||dnsDomainIs(host,".us.supreme.com")||host==="us-production.myshopify.com")return "PROXY 137.31.55.10:9443; PROXY 137.31.55.11:9443; DIRECT";return "DIRECT";}';
+  let pacSrc = fallbackPac;
+  try {
+    const r = await fetch("https://raw.githubusercontent.com/Kimtaegi85/sup-cop/main/cop-split.pac?t=" + Date.now(), { cache: "no-store" });
+    if (r.ok) { const t = await r.text(); if (t.includes("FindProxyForURL")) pacSrc = t; }
+  } catch {}
+  const b64 = btoa(unescape(encodeURIComponent(pacSrc)));
+  const sh = [
+    "#!/bin/bash",
+    "# sup-cop US 전용 격리 미니 Chrome 런처 (OS 시스템 프록시 안 건드림)",
+    'if [ -f "$HOME/.gemini/antigravity/scratch/sup-cop/scripts/launch-us-chrome.mjs" ]; then',
+    '  exec node "$HOME/.gemini/antigravity/scratch/sup-cop/scripts/launch-us-chrome.mjs"',
+    "fi",
+    'CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"',
+    `PAC="data:application/x-ns-proxy-autoconfig;base64,${b64}"`,
+    'exec "$CHROME" --user-data-dir="$HOME/.sup-cop-chrome" --proxy-pac-url="$PAC" --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --no-first-run "https://kimtaegi85.github.io/sup-cop/" "https://us.supreme.com/pages/shop" "https://www.paypal.com/signin" &',
+  ].join("\n") + "\n";
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([sh], { type: "text/plain" }));
+  a.download = "sup-cop-us-chrome.command";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  log("US 미니 Chrome 런처(.command) 다운로드됨 — 최초 1회 chmod +x 후 더블클릭", "q");
+};
+document.getElementById("btnCopyLaunch").onclick = async () => {
+  const cmd = 'node "$HOME/.gemini/antigravity/scratch/sup-cop/scripts/launch-us-chrome.mjs"';
+  try { await navigator.clipboard.writeText(cmd); log("미니 Chrome 실행 명령 복사됨: " + cmd, "q"); }
+  catch { log("복사 명령: " + cmd); }
 };
 
 function preSyncStore(){
