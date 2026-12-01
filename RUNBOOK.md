@@ -26,27 +26,30 @@
 
 KR과 US를 동시에 켜두려면 PAC을 쓴다. **VPN은 끈다**(PAC이 우선이라 같이 켜면 무의미).
 
+- **Windows**:
 ```powershell
 $k="HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
 Set-ItemProperty $k AutoConfigURL "https://raw.githubusercontent.com/Kimtaegi85/sup-cop/main/cop-split.pac"
 Set-ItemProperty $k ProxyEnable 0
 ```
+- **macOS (Wi-Fi)**:
+```bash
+networksetup -setautoproxyurl "Wi-Fi" "https://raw.githubusercontent.com/Kimtaegi85/sup-cop/main/cop-split.pac"
+networksetup -setautoproxystate "Wi-Fi" on
+# 해제: networksetup -setautoproxystate "Wi-Fi" off
+```
 
-- `cop-split.pac`은 `us.supreme.com`만 프록시로 보내고 나머지는 직결. 프록시 후보는 파일 안에서 관리
-- 프록시가 죽으면 US 탭이 KR로 리다이렉트된다 → 후보를 갱신하고 PAC을 다시 올린다
-- 후보 생존 판정(2026-12-01 실측): `us.supreme.com/meta.json`이 `"country":"US"` 로 200이면 살아있음.
-  `34.43.46.91:443` 와 `130.127.204.197:8080` 둘 다 현재 타임아웃(사망) — US 스토어프론트 감시 전 새 US 프록시로 교체 필요
-  (단, `us-production.myshopify.com/api/ucp/mcp` 와 `/checkouts/cn/...` 는 한국 IP 직결로도 열림)
-- /pages/shop 은 같은 IP에 shared 프록시를 여러 명이 쓰면 `local_rate_limited` + `retry-after: 60` 을 띄운다.
-  스크립트는 retry-after를 최대 15초까지 존중하지만, 60초가 걸리면 드랍 중 감지가 밀리므로
-  **살아있는 후보 2개 이상 + 하나는 드랍 전용**으로 두는 게 안전하다
-- 해제: `Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" AutoConfigURL`
+- `cop-split.pac`은 `us.supreme.com`·`us-production.myshopify.com`만 프록시로 보내고 나머지는 직결.
+- **드랍 30~60분 전 필수 점검**: `node scripts/check-us-proxy.mjs` (Keep-Alive `/pages/shop` + `/cart.js` + `/checkout` 302 실측). 죽었으면 `node scripts/check-us-proxy.mjs --scan` 으로 즉시 새 후보 탐색.
+- 2026-12-01 실측 후보: `137.31.55.10:9443` / `137.31.55.11:9443` (CA/San Jose, Zscaler `hosting:false`, Keep-Alive `/pages/shop` 393~398ms, jitter 2~6ms, `/cart.js` 215ms, `/checkout` 302 정상). 단, 공개 프록시는 드랍 직전 막힐 수 있으니 반드시 사전 점검 + 백업 VPN 준비.
+- 해제 (Windows): `Remove-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" AutoConfigURL`
 
 ## 드랍 절차 (매주 목요일)
 
-- 드랍: 목요일 11:00 뉴욕 = **한국 금요일 01:00**
+- 드랍: 목요일 11:00 뉴욕 = **한국 금요일 01:00** (EU는 목요일 20:00 KST — 5시간 먼저 열리므로 정확한 상품명·색상 확인 가능)
 - 00:53~00:55 — 패널에서 감시 시작 또는 폰에서 원격 ARM
-- 폴링은 200ms(드랍 15초 전부터 120ms). 3DS/앱 승인 팝업은 사용자 폰으로 처리
+- 폴링은 드랍 전 **8초**(429 방지) → T-15초에 **0.9초**(Warm RTT 포함 ~1.3초 주기)로 자동 전환. 감지 직후 350ms로 담기·큐 진입하고, 체크아웃 제출만 최소 2.2초 체류 후 실행.
+- **hCaptcha 체크포인트**: 너무 빨리 클릭하면 무한 루프에 걸리므로 2~3초 숨고르고 천천히 클릭. 3DS/PayPal/앱 승인 팝업은 사람이 처리.
 - KR/US 를 같이 돌릴 때: `state.json` 은 `byMarket.KR` / `byMarket.US` 로 분리되어 있어 서로 덮어쓰지 않는다.
   패널의 시장 선택이 그대로 슬롯이 되므로, US를 켜려면 패널에서 북미를 고른 뒤 ARM
 - 상주 대기 탭은 로드 직후 낡은 `arm:true` 를 무시한다(90초 지난 ts). 새 트리거는 그대로 먹는다

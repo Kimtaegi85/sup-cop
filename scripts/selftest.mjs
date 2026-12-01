@@ -97,21 +97,37 @@ const stLegacy = { arm: true, market: "KR", ts: 300, byMarket: { KR: { arm: true
 assert.deepEqual(msKR(stLegacy).targets, ["legacy;;XL"]);
 assert.equal(msUS(stLegacy), null);
 
-// 5. computeTiming: 드랍 직전(램프) / 상주(>1h전) / 정각 직후(즉시 120ms+고속지연) / 평상시
+// 5. computeTiming: 드랍 전 폴링만 램프(8000->900), 담기/체크아웃은 즉시(350), 제출 최소 체류 2200ms
 const computeTiming = build(ph, /\/\* compute-timing \*\/[\s\S]*?\n\}/, "computeTiming")();
 const NOW = 1_700_000_000_000;
-const tPre30m = computeTiming(NOW, NOW + 1800e3, 2500, 2500, 10000, 25, false);
-assert.equal(tPre30m.atcDelayMs, 10000);
+const tPre30m = computeTiming(NOW, NOW + 1800e3, 350, 350, 8000, 25, false, 900, 2200);
+assert.equal(tPre30m.pollMs, 8000, "드랍 30분 전 폴링은 8초 완만");
+assert.equal(tPre30m.pollFastMs, 900);
+assert.equal(tPre30m.atcDelayMs, 350, "조기 드랍이어도 담기 지연은 8초로 튀면 안 됨");
+assert.equal(tPre30m.minSubmitMs, 2200);
 assert.equal(tPre30m.rampAtMs, NOW + 1800e3 - 15000);
-const tStandby3h = computeTiming(NOW, NOW + 3 * 3600e3, 2500, 2500, 10000, 25, true);
-assert.equal(tStandby3h.atcDelayMs, 10000);
+const tStandby3h = computeTiming(NOW, NOW + 3 * 3600e3, 350, 350, 8000, 25, true, 900, 2200);
+assert.equal(tStandby3h.pollMs, 8000);
 assert.equal(tStandby3h.rampAtMs, NOW + 3 * 3600e3 - 15000);
-const tPost5m = computeTiming(NOW, NOW + 7 * 86400e3 - 300e3, 0, 0, 10000, 25, false);
-assert.equal(tPost5m.atcDelayMs, 0, "드랍 직후 재실행은 10초 램프 금지");
-assert.equal(tPost5m.rampAtMs, NOW, "드랍 직후 재실행은 즉시 120ms 고속폴링 유지");
-const tMidWeek = computeTiming(NOW, NOW + 3 * 86400e3, 0, 1500, 10000, 25, false);
-assert.equal(tMidWeek.atcDelayMs, 0);
+const tPost5m = computeTiming(NOW, NOW + 7 * 86400e3 - 300e3, 0, 0, 8000, 25, false, 900, 2200);
+assert.equal(tPost5m.pollMs, 900, "드랍 직후 재실행은 8초 완만 금지");
+assert.equal(tPost5m.rampAtMs, NOW);
+const tMidWeek = computeTiming(NOW, NOW + 3 * 86400e3, 0, 350, 8000, 25, false, 900, 2200);
+assert.equal(tMidWeek.pollMs, 900);
 assert.equal(tMidWeek.rampAtMs, 0);
+
+// 5b. nextPollDelay: T-15초 전환 경계 늦잠 방지 + 0ms 루프 방어 + pollFastMs=0 경계
+const mkPollDelay = build(us, /\/\* poll-delay \*\/[\s\S]*?\n  \}\n/, "nextPollDelay", ["CFG", "jit"]);
+const pdPre = mkPollDelay({ rampAtMs: NOW + 60000, pollMs: 8000, pollFastMs: 900 }, (ms) => ms);
+assert.equal(pdPre(NOW), 8000);
+const pdEdge = mkPollDelay({ rampAtMs: NOW + 2500, pollMs: 8000, pollFastMs: 900 }, (ms) => ms);
+assert.equal(pdEdge(NOW), 2500, "T-15초 2.5초 전이면 8초 자지 말고 정확히 2.5초 후 기상");
+const pdZeroJit = mkPollDelay({ rampAtMs: NOW + 60000, pollMs: 8000, pollFastMs: 900 }, () => 0);
+assert.equal(pdZeroJit(NOW), 50, "극단 지터에서도 0ms 바쁜 루프 금지");
+const pdFast = mkPollDelay({ rampAtMs: NOW - 100, pollMs: 8000, pollFastMs: 900 }, (ms) => ms);
+assert.equal(pdFast(NOW), 900);
+const pdFastZero = mkPollDelay({ rampAtMs: NOW - 100, pollMs: 8000, pollFastMs: 0 }, (ms) => ms);
+assert.equal(pdFastZero(NOW), 150, "pollFastMs=0 이 900 으로 튀지 않고 150 하한 적용");
 
 // 6. armWithScript standby:false, preload iframe top-guard, document-start configFromHash, US PayPal/Submit 가드
 assert.match(ph, /function armWithScript\(\)[\s\S]*?standby:\s*false/);
@@ -187,10 +203,35 @@ assert.equal(findPp({ querySelector: (s) => s.includes("process payment") ? enDi
 assert.equal(findPp({ querySelector: (s) => s === "paypal-button" ? pbDis : null }), null, "disabled shadow 버튼이면 호스트 클릭 금지");
 assert.equal(findPp({ querySelector: (s) => s === "paypal-button" ? pbEn : null }), enInner);
 
-// 12. panel-helper.user.js 구문 + /checkouts/cn/ 팝업 + 마켓별 hydrate 체크
+// 12. panel-helper.user.js 구문 + /checkouts/cn/ 팝업 + 마켓별 hydrate + 신규 입력 skip 체크
 const helper = fs.readFileSync("dist/panel-helper.user.js", "utf8");
 new Function(helper);
 assert.match(helper, /\/checkouts\/cn\//);
 assert.match(helper, /getElementById\("mUS"\)\?\.classList\.contains\("on"\)/);
+assert.match(helper, /"pollFast",\s*"minSubmit"/);
 
-console.log(`selftest ok (${cases.length} target cases, ${sizePairs.length} sizes, delayFor, myState, timing, US checkout/PayPal/shipping/helper guards, panel syntax)`);
+// 13. 패널 DEF_DELAY 초기화 순서(TDZ 부팅 크래시 방지) + v1->v2 마이그레이션 + 유저스크립트 loadCfg v4.7->v4.8 마이그레이션
+const panelBootM = ph.match(/const DEF_DELAY[\s\S]*?const S = \{[\s\S]*?\};[\s\S]*?\/\* panel-load \*\/[\s\S]*?\n\}/);
+assert.ok(panelBootM, "DEF_DELAY 가 const S = { cfg: load() } 보다 먼저 선언되어야 함");
+const runPanelBoot = (stored) => new Function("LS", "localStorage", panelBootM[0] + "\nreturn S.cfg;")(
+  "cop.app.v1",
+  { getItem: () => stored },
+);
+const pFresh = runPanelBoot(null);
+assert.equal(pFresh.delay.atc, 350);
+assert.equal(pFresh.delay.minSubmit, 2200);
+const pMig = runPanelBoot(JSON.stringify({ delay: { atc: 2500, chk: 2500, jit: 25 } }));
+assert.equal(pMig.delay.atc, 350, "구버전 2500/2500 기본값은 350/350 으로 1회 마이그레이션");
+assert.equal(pMig.delay.chk, 350);
+const pCustom = runPanelBoot(JSON.stringify({ delay: { v: 2, atc: 2500, chk: 2500, jit: 10 } }));
+assert.equal(pCustom.delay.atc, 2500, "v2 에서 사용자가 직접 설정한 2500 은 유지");
+
+const loadCfgFn = build(us, /\/\* load-cfg \*\/[\s\S]*?\n  \}\n/, "loadCfg", ["DEFAULT_CFG", "LS", "localStorage"]);
+const DEF_US = { pollMs: 8000, pollFastMs: 900, atcDelayMs: 350, checkoutDelayMs: 350, atcDelayFastMs: 350, checkoutDelayFastMs: 350, preloadMs: 450, minSubmitMs: 2200, cfgVer: 3 };
+const uMig = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ pollMs: 200, pollFastMs: 120, atcDelayMs: 2500, checkoutDelayMs: 2500, atcDelayFastMs: 0, checkoutDelayFastMs: 0, preloadMs: 700 }) })();
+assert.deepEqual({ pollMs: uMig.pollMs, pollFastMs: uMig.pollFastMs, atc: uMig.atcDelayMs, chk: uMig.checkoutDelayMs, pre: uMig.preloadMs, ver: uMig.cfgVer },
+  { pollMs: 8000, pollFastMs: 900, atc: 350, chk: 350, pre: 450, ver: 3 });
+const uCustom = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ cfgVer: 3, pollMs: 200, atcDelayMs: 2500 }) })();
+assert.equal(uCustom.pollMs, 200, "v3 사용자 커스텀 pollMs 는 유지");
+
+console.log(`selftest ok (${cases.length} target cases, ${sizePairs.length} sizes, delayFor, myState, timing, boot/migrations, US checkout/PayPal/shipping/helper guards, panel syntax)`);

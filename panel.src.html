@@ -173,10 +173,14 @@
     <div class="muted" style="font-size:11px;margin:0 0 4px">줄 형식: <code>키워드1|키워드2;핸들;사이즈1|사이즈2</code> — 핸들이 있으면 그 색만, 사이즈 비우면 아무 사이즈.</div>
     <textarea id="targets" rows="3" style="width:100%;background:#000;border:1px solid var(--line);color:var(--txt);border-radius:7px;padding:7px 9px;font:12px/1.5 ui-monospace,Menlo,monospace"></textarea>
     <div class="row">
-      <div style="flex:1"><label>담기 전 지연 (ms)</label><input id="atcDelay" type="number" value="2500"></div>
-      <div style="flex:1"><label>체크아웃 전 지연 (ms)</label><input id="chkDelay" type="number" value="2500"></div>
+      <div style="flex:1"><label>담기 전 지연 (ms)</label><input id="atcDelay" type="number" value="350"></div>
+      <div style="flex:1"><label>체크아웃 전 지연 (ms)</label><input id="chkDelay" type="number" value="350"></div>
+      <div style="flex:1"><label>제출 최소 체류 (ms)</label><input id="minSubmit" type="number" value="2200"></div>
+    </div>
+    <div class="row">
+      <div style="flex:1"><label>드랍 전 폴링 (ms)</label><input id="rampStart" type="number" value="8000"></div>
+      <div style="flex:1"><label>드랍 시 폴링 (ms)</label><input id="pollFast" type="number" value="900"></div>
       <div style="flex:1"><label>지터 (%)</label><input id="jitter" type="number" value="25"></div>
-      <div style="flex:1"><label>드랍 전 완만지연 (ms)</label><input id="rampStart" type="number" value="10000"></div>
     </div>
     <div class="row">
       <button id="btnArm" class="go">감시 시작 (스크립트)</button>
@@ -193,7 +197,7 @@
       <button id="btnStandby">상주 대기 탭 열기</button>
       <button id="btnRemoteStop">휴대폰에서 정지</button>
     </div>
-    <p class="muted" style="margin:9px 0 0">Cybersole 권장값(Supreme): <b>T-5~7분에 시작, 지연 10초 → T-15초에 2.5초</b>, Safe Preload(대기열 있는 예약 드랍) 모드. 우리도 같은 값으로 맞췄습니다. ISP 프록시는 드랍 때 거의 안 되고 로컬 IP 2개 + 주거용 프록시가 권장입니다.<br><br>스크립트 없이도 여기서 감시하고 목표가 뜨면 결제창까지 링크로 넘길 수 있습니다. 스크립트를 쓰면 카트담기·입력·제출까지 자동입니다.</p>
+    <p class="muted" style="margin:9px 0 0">실측 빅드랍 기준(AMNotify·SupremeCommunity FW23~FW26): <b>T-5~7분 시작 → 드랍 전 폴링 8초(429 방지) → T-15초에 0.9초(RTT 포함 ~1.3초)</b>, 감지 즉시 담기·큐 진입(350ms), 결제 제출은 <b>최소 2.2초 체류</b> 후 실행합니다. hCaptcha 체크포인트는 너무 빨리 누르면 루프가 돌므로 2~3초 숨고르고 천천히 푸세요.<br><br>스크립트 없이도 여기서 감시하고 목표가 뜨면 결제창까지 링크로 넘길 수 있습니다. 스크립트를 쓰면 카트담기·입력·제출까지 자동입니다.</p>
   </section>
 
   <section>
@@ -210,17 +214,23 @@ const MCP_CHECKOUT = { US: "https://us-production.myshopify.com" };
 const PROFILE_URL = "https://shopify.dev/ucp/agent-profiles/examples/2026-08-25/cart-and-checkout.json";
 const LS = "cop.app.v1";
 
+const DEF_DELAY = { v: 2, atc: 350, chk: 350, jit: 25, pollSlow: 8000, pollFast: 900, minSubmit: 2200 };
 const S = {
   market: "KR", cfg: load(), items: [], auto: null, watch: null,
   queue: 0, busy: false, geoUS: false, known: new Set(), pick: {}, booted: false,
   watchGen: 0, listGen: 0,
 };
 
+/* panel-load */
 function load(){
   try {
     const j = JSON.parse(localStorage.getItem(LS)||"{}");
-    return Object.assign({ m:{KR:{},US:{}}, p:{KR:{},US:{}}, targets:{KR:"",US:""}, delay:{atc:2500,chk:2500,jit:25} }, j);
-  } catch { return { m:{KR:{},US:{}}, p:{KR:{},US:{}}, targets:{KR:"",US:""}, delay:{atc:2500,chk:2500,jit:25} }; }
+    const d = Object.assign({}, DEF_DELAY, j.delay || {});
+    // 구버전(v1) 기본값 2500/2500 은 모니터 딜레이를 담기/체크아웃 대기로 오적용한 값이므로 1회만 마이그레이션
+    if ((j.delay?.v || 0) < 2 && d.atc === 2500 && d.chk === 2500) { d.atc = DEF_DELAY.atc; d.chk = DEF_DELAY.chk; }
+    d.v = 2;
+    return Object.assign({ m:{KR:{},US:{}}, p:{KR:{},US:{}}, targets:{KR:"",US:""} }, j, { delay: d });
+  } catch { return { m:{KR:{},US:{}}, p:{KR:{},US:{}}, targets:{KR:"",US:""}, delay: Object.assign({}, DEF_DELAY) }; }
 }
 function save(){ try { localStorage.setItem(LS, JSON.stringify(S.cfg)); } catch {} }
 
@@ -248,6 +258,9 @@ function loadForm(){
   document.getElementById("targets").value = S.cfg.targets[S.market] || "";
   document.getElementById("atcDelay").value = S.cfg.delay.atc;
   document.getElementById("chkDelay").value = S.cfg.delay.chk;
+  document.getElementById("minSubmit").value = S.cfg.delay.minSubmit ?? DEF_DELAY.minSubmit;
+  document.getElementById("rampStart").value = S.cfg.delay.pollSlow ?? DEF_DELAY.pollSlow;
+  document.getElementById("pollFast").value = S.cfg.delay.pollFast ?? DEF_DELAY.pollFast;
   document.getElementById("jitter").value = S.cfg.delay.jit;
   document.getElementById("krOnly").style.display = S.market === "KR" ? "" : "none";
   document.getElementById("secMCP").style.display = S.market === "US" ? "" : "none";
@@ -261,9 +274,13 @@ function readForm(){
     if (/card|dob|pin2|customs/.test(k)) S.cfg.p[S.market][k] = v; else S.cfg.m[S.market][k] = v;
   }
   S.cfg.targets[S.market] = document.getElementById("targets").value;
-  S.cfg.delay.atc = +document.getElementById("atcDelay").value || 0;
-  S.cfg.delay.chk = +document.getElementById("chkDelay").value || 0;
-  S.cfg.delay.jit = +document.getElementById("jitter").value || 0;
+  S.cfg.delay.v = 2;
+  S.cfg.delay.atc = readNumInput("atcDelay", DEF_DELAY.atc);
+  S.cfg.delay.chk = readNumInput("chkDelay", DEF_DELAY.chk);
+  S.cfg.delay.minSubmit = readNumInput("minSubmit", DEF_DELAY.minSubmit);
+  S.cfg.delay.pollSlow = readNumInput("rampStart", DEF_DELAY.pollSlow);
+  S.cfg.delay.pollFast = readNumInput("pollFast", DEF_DELAY.pollFast);
+  S.cfg.delay.jit = readNumInput("jitter", DEF_DELAY.jit);
   save();
 }
 function profilePayload(){
@@ -668,6 +685,8 @@ async function checkout(it, v, autoSubmit, shouldAbort){
     profile: prof,
     payment: paymentPayload(),
     autoSubmit: !!autoSubmit,
+    minSubmitMs: readNumInput("minSubmit", DEF_DELAY.minSubmit),
+    jitter: readNumInput("jitter", DEF_DELAY.jit) / 100,
   });
   log("체크아웃: " + it.title + " / " + (v.title||v.id) + " (#" + v.id + ")");
   if (S.market === "KR" || S.geoUS){
@@ -880,28 +899,32 @@ function readNumInput(id, fallback){
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 /* compute-timing */
-// 드랍 직전(1시간 이내, 상주 탭은 다음 드랍까지)만 완만지연->T-15초 고속전환 램프.
-// 정각 직후(30분 이내) 재실행은 즉시 120ms 고속폴링 + 고속지연, 평상시는 200ms + 고속지연.
-function computeTiming(now, drop, atc, chk, ramp, jitPct, isStandby){
+// 실제 빅드랍(AMNotify·SupremeCommunity FW23~FW26) 기준:
+// 1) 폴링(모니터)만 T-15초 전 완만(8000ms, 429 방지) -> T-15초 이후 고속(900ms) 램프
+// 2) 상품 감지 후 담기(atc)/체크아웃 진입(chk)은 조기 드랍 시에도 즉시 진입(350ms, 10초 대기 금지)
+// 3) 제출 직전 최소 체류(minSubmit=2200ms)로 <2초 항봇/ghost 차단만 방어
+function computeTiming(now, drop, atc, chk, pollSlow, jitPct, isStandby, pollFast = 900, minSubmit = 2200){
   const rem = drop - now;
   const justDropped = drop > 0 && rem > (7 * 86400e3 - 1800e3);
   const inDropWindow = drop > 0 && rem <= 15000;
-  if (justDropped || inDropWindow) {
-    return { atcDelayMs: atc, checkoutDelayMs: chk, atcDelayFastMs: atc, checkoutDelayFastMs: chk, rampAtMs: now, jitter: jitPct / 100 };
-  }
-  const useRamp = ramp > 0 && drop > 0 && rem > 15000 && (isStandby || rem <= 3600e3);
+  const useRamp = pollSlow > 0 && drop > 0 && !justDropped && !inDropWindow && (isStandby || rem <= 3600e3);
   return {
-    atcDelayMs: useRamp ? ramp : atc,
-    checkoutDelayMs: useRamp ? ramp : chk,
+    pollMs: useRamp ? pollSlow : pollFast,
+    pollFastMs: pollFast,
+    atcDelayMs: atc,
+    checkoutDelayMs: chk,
     atcDelayFastMs: atc,
     checkoutDelayFastMs: chk,
-    rampAtMs: useRamp ? (drop - 15000) : 0,
+    minSubmitMs: minSubmit,
+    rampAtMs: useRamp ? (drop - 15000) : ((justDropped || inDropWindow) ? now : 0),
     jitter: jitPct / 100,
   };
 }
 function timingPayload(isStandby){
-  return computeTiming(Date.now(), nextDropEpoch(), readNumInput("atcDelay", 2500),
-    readNumInput("chkDelay", 2500), readNumInput("rampStart", 10000), readNumInput("jitter", 25), !!isStandby);
+  return computeTiming(Date.now(), nextDropEpoch(), readNumInput("atcDelay", DEF_DELAY.atc),
+    readNumInput("chkDelay", DEF_DELAY.chk), readNumInput("rampStart", DEF_DELAY.pollSlow),
+    readNumInput("jitter", DEF_DELAY.jit), !!isStandby,
+    readNumInput("pollFast", DEF_DELAY.pollFast), readNumInput("minSubmit", DEF_DELAY.minSubmit));
 }
 
 async function ghWriteState(arm){

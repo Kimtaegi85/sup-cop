@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Supreme Drop Cop (KR/US)
 // @namespace    aside.supreme.cop
-// @version      4.7.1
+// @version      4.8.0
 // @description  슈프림 드랍 감지 -> 사이즈 선택 -> 카트 담기 -> 체크아웃 자동입력 (KR Global-e / US Shopify)
 // @match        https://shop.supreme.com/*
 // @match        https://us.supreme.com/*
@@ -70,32 +70,48 @@
     },
     autoSubmit: false,
     clearCartOnArm: true,
-    pollMs: 200,
-    pollFastMs: 120,
+    pollMs: 8000,         // 드랍 전(T-15초 이전) 완만 폴링 (429 local_rate_limited 방지)
+    pollFastMs: 900,      // 드랍 구간(T-15초 이후) 고속 폴링 (Warm RTT 포함 ~1.3s 주기)
     autoArm: false,
     leadMs: 90000,
-    atcDelayMs: 2500,
-    checkoutDelayMs: 2500,
+    atcDelayMs: 350,      // 감지 직후 담기 지연 (preloadMs 와 겹침)
+    checkoutDelayMs: 350, // 담기 후 /checkout 큐 진입 지연
+    minSubmitMs: 2200,    // 체크아웃 페이지 최소 체류(ms, <2초 제출 항봇/ghost 방어)
     preload: true,        // 담기 전에 상품 페이지를 숨은 iframe 으로 먼저 열어 픽셀/쿠키를 태운다 (Safe Preload 흉내)
-    preloadMs: 700,
+    preloadMs: 450,
     standby: false,       // ARM 없이 트리거만 대기
     remote: false,        // 휴대폰 트리거 감시
     remoteUrl: "https://kimtaegi85.github.io/sup-cop/state.json",
     ghToken: "",
     statePath: "https://api.github.com/repos/Kimtaegi85/sup-cop/contents/state.json",
-    rampAtMs: 0,          // 이 시각 이후에는 빠른 지연으로 전환
-    atcDelayFastMs: 0,
-    checkoutDelayFastMs: 0,
+    rampAtMs: 0,          // 이 시각(T-15초)부터 완만 폴링 -> 고속 폴링 전환
+    atcDelayFastMs: 350,
+    checkoutDelayFastMs: 350,
     jitter: 0.25,
     mcpFallback: true,
+    cfgVer: 3,
   };
 
   const LS = "supremeCopCfg.v2." + MARKET;
   let CFG = loadCfg();
 
+  /* load-cfg */
   function loadCfg() {
     try {
-      return Object.assign({}, DEFAULT_CFG, JSON.parse(localStorage.getItem(LS) || "{}"));
+      const raw = JSON.parse(localStorage.getItem(LS) || "{}");
+      const c = Object.assign({}, DEFAULT_CFG, raw);
+      // v4.7 이전 기본값(200/120/2500/700)이 localStorage 에 남아있을 때만 1회 마이그레이션
+      if ((raw.cfgVer || 0) < 3) {
+        if (c.pollMs === 200) c.pollMs = DEFAULT_CFG.pollMs;
+        if (c.pollFastMs === 120) c.pollFastMs = DEFAULT_CFG.pollFastMs;
+        if (c.atcDelayMs === 2500) c.atcDelayMs = DEFAULT_CFG.atcDelayMs;
+        if (c.checkoutDelayMs === 2500) c.checkoutDelayMs = DEFAULT_CFG.checkoutDelayMs;
+        if (c.atcDelayFastMs === 0) c.atcDelayFastMs = DEFAULT_CFG.atcDelayFastMs;
+        if (c.checkoutDelayFastMs === 0) c.checkoutDelayFastMs = DEFAULT_CFG.checkoutDelayFastMs;
+        if (c.preloadMs === 700) c.preloadMs = DEFAULT_CFG.preloadMs;
+      }
+      c.cfgVer = 3;
+      return c;
     } catch (e) {
       return Object.assign({}, DEFAULT_CFG);
     }
@@ -351,15 +367,25 @@
     for (const h of r.handles) STATE.seen.add(h);
   }
 
+  /* poll-delay */
+  function nextPollDelay(now) {
+    const preDrop = !!(CFG.rampAtMs && now < CFG.rampAtMs);
+    if (preDrop) {
+      const wait = jit(CFG.pollMs ?? 8000);
+      // T-15초 전환 시점을 넘겨서 늦잠 자지 않도록 정확히 rampAtMs 에 맞춰 깨어난다
+      return Math.max(50, Math.min(wait, CFG.rampAtMs - now));
+    }
+    return Math.max(150, jit(CFG.pollFastMs ?? 900));
+  }
+
   function startPolling() {
     stopPolling();
     const gen = ++STATE.pollGen;
     const tick = async () => {
       if (!STATE.armed || gen !== STATE.pollGen) return;
-      const fast = CFG.rampAtMs && Date.now() >= CFG.rampAtMs;
       await pollOnce().catch((e) => log("폴링 오류: " + e.message, "err"));
       if (STATE.armed && gen === STATE.pollGen) {
-        STATE.pollTimer = setTimeout(tick, fast ? (CFG.pollFastMs || 120) : (CFG.pollMs || 200));
+        STATE.pollTimer = setTimeout(tick, nextPollDelay(Date.now()));
       }
     };
     STATE.pollTimer = setTimeout(tick, 80);
@@ -552,7 +578,7 @@
     if (CFG.preload) {
       preloadPages(wins.map((w) => w.h));
     }
-    const preWait = CFG.preload ? jit(CFG.preloadMs ?? 700) : 0;
+    const preWait = CFG.preload ? jit(CFG.preloadMs ?? 450) : 0;
     const atcWait = delayFor("atc") ? jit(delayFor("atc")) : 0;
     const totalWait = Math.max(preWait, atcWait);
     if (totalWait > 0) await sleep(totalWait);
@@ -748,8 +774,11 @@
       if (cfg.payment) CFG.payment = Object.assign(CFG.payment, cfg.payment);
       if (cfg.targets) CFG.targets = cfg.targets;
       if (typeof cfg.autoSubmit === "boolean" && !isCheckoutRoute) CFG.autoSubmit = cfg.autoSubmit;
+      if (typeof cfg.pollMs === "number") CFG.pollMs = cfg.pollMs;
+      if (typeof cfg.pollFastMs === "number") CFG.pollFastMs = cfg.pollFastMs;
       if (typeof cfg.atcDelayMs === "number") CFG.atcDelayMs = cfg.atcDelayMs;
       if (typeof cfg.checkoutDelayMs === "number") CFG.checkoutDelayMs = cfg.checkoutDelayMs;
+      if (typeof cfg.minSubmitMs === "number") CFG.minSubmitMs = cfg.minSubmitMs;
       if (typeof cfg.rampAtMs === "number") CFG.rampAtMs = cfg.rampAtMs;
       if (typeof cfg.preload === "boolean") CFG.preload = cfg.preload;
       if (typeof cfg.preloadMs === "number") CFG.preloadMs = cfg.preloadMs;
@@ -1372,6 +1401,7 @@
   }
 
   async function runCheckoutFill() {
+    const chkStart = Date.now();
     log("체크아웃 자동입력 시작 (" + MARKET + ")");
     const p = CFG.profile;
     // #shippingAddressForm 내부를 최우선 조회해 숨은 autofill_*·연락처 영역 중복 필드를 피한다
@@ -1495,6 +1525,15 @@
     log("입력 완료", "ok");
     beep(1);
     if (!CFG.autoSubmit) return;
+    // 체크아웃 페이지 체류가 최소 체류시간 미만이면 Shopify 항봇/ghost 방어를 위해 상향 지터로 하한선을 보장한다
+    const minStay = CFG.minSubmitMs > 0
+      ? CFG.minSubmitMs + Math.round(Math.random() * CFG.minSubmitMs * Math.max(0, CFG.jitter || 0))
+      : 0;
+    const stayLeft = minStay - (Date.now() - chkStart);
+    if (stayLeft > 0) {
+      log(`체크아웃 최소 체류 ${stayLeft}ms 대기`, "q");
+      await sleep(stayLeft);
+    }
     if (MARKET === "US" && document.getElementById("payment-tiles-PAYPAL_EXPRESS")?.checked) {
       const okPaypal = await clickPaypalViaFrame();
       log(okPaypal ? "PayPal 결제창 열림" : "PayPal 결제 버튼 못 찾음 — 하단 버튼 직접 클릭", okPaypal ? "q" : "err");

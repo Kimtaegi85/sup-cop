@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sup-Cop panel: checkout as popup + 미정 + 새로고침 보존
 // @namespace    aside.supreme.cop
-// @version      2.6.0
+// @version      2.6.1
 // @description  체크아웃 버튼을 팝업으로, 빈 칸은 미정으로, 새로고침 시 저장값 유지
 // @match        https://kimtaegi85.github.io/sup-cop/*
 // @run-at       document-start
@@ -165,7 +165,7 @@
   })();
 
   /* 8) 빈 칸은 미정 */
-  const skip = new Set(["zone", "dropSize", "filter", "manualVar", "atcDelay", "chkDelay", "jitter", "rampStart"]);
+  const skip = new Set(["zone", "dropSize", "filter", "manualVar", "atcDelay", "chkDelay", "jitter", "rampStart", "pollFast", "minSubmit"]);
   const mark = () => {
     document.querySelectorAll("input").forEach((el) => {
       if (el.type === "password" || skip.has(el.id)) return;
