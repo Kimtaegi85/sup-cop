@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Supreme Drop Cop (KR/US)
 // @namespace    aside.supreme.cop
-// @version      4.8.0
+// @version      4.8.1
 // @description  슈프림 드랍 감지 -> 사이즈 선택 -> 카트 담기 -> 체크아웃 자동입력 (KR Global-e / US Shopify)
 // @match        https://shop.supreme.com/*
 // @match        https://us.supreme.com/*
@@ -1260,11 +1260,12 @@
     if (!box) return false;
     if (box.closest?.('[aria-busy="true"]') || box.querySelector('[aria-busy="true"], [role="progressbar"]')) return false;
     if (box.querySelector('[aria-checked="true"], input:checked')) return true;
-    // US Supreme 처럼 단일 배송 옵션(Standard $10.00)만 있을 땐 라디오 없이 이미 확정된 상태
+    // US Supreme 처럼 단일 배송 옵션(Standard $10.00 / Free shipping over $250 Free)만 있을 땐 라디오 없이 이미 확정된 상태
     const radios = box.querySelectorAll('input[type="radio"], [role="radio"]');
     const txt = box.textContent || "";
     if (radios.length || /not available|unavailable|enter your|unable|invalid|shipping address/i.test(txt)) return false;
-    return /(?:standard|ground|economy|express|ups|fedex|dhl|usps|business days)[\s\S]{0,80}(?:\$\s*\d|₩\s*\d|\bfree\b)|(?:\$\s*\d|₩\s*\d)[\s\S]{0,80}(?:standard|ground|economy|express|business days)/i.test(txt);
+    if (box.querySelector('[id^="shipping_methods-"]')) return true;
+    return /(?:standard|ground|economy|express|ups|fedex|dhl|usps|business days)[\s\S]{0,80}(?:\$\s*\d|₩\s*\d|free\b)|(?:\$\s*\d|₩\s*\d)[\s\S]{0,80}(?:standard|ground|economy|express|business days)|free shipping[\s\S]{0,40}free\b/i.test(txt);
   }
 
   /* ship-pick */

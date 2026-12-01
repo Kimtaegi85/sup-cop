@@ -174,6 +174,7 @@ const mkBox = ({ txt = "", busy = false, checked = false, radios = 0 }) => ({
   querySelectorAll: () => Array.from({ length: radios }, () => ({})),
 });
 assert.equal(shipAuto(mkBox({ txt: "Choose a shipping method Standard $10.00" })), true);
+assert.equal(shipAuto(mkBox({ txt: "Choose a shipping methodFree shipping over $250Free" })), true, "US $250+ 무료배송 단일 옵션 통과");
 assert.equal(shipAuto(mkBox({ txt: "Choose a shipping method Standard $10.00", busy: true })), false);
 assert.equal(shipAuto(mkBox({ txt: "Standard shipping is not available for this address" })), false);
 assert.equal(shipAuto(mkBox({ txt: "Free shipping over $250" })), false);
