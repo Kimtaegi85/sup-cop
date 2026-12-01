@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
 const SEASON = "fw26";
 
-async function get(url, timeoutMs = 10000) {
+async function getInfo(url, timeoutMs = 10000) {
   try {
     const r = await fetch(url, {
       signal: AbortSignal.timeout(timeoutMs),
@@ -16,11 +16,16 @@ async function get(url, timeoutMs = 10000) {
         "accept-language": "en-US,en;q=0.9",
       },
     });
-    if (!r.ok) return null;
-    return await r.text();
-  } catch {
-    return null;
+    const text = await r.text();
+    return { ok: r.ok, status: r.status, text };
+  } catch (e) {
+    return { ok: false, status: 0, text: "", err: e?.message || "fetch error" };
   }
+}
+
+async function get(url, timeoutMs = 10000) {
+  const r = await getInfo(url, timeoutMs);
+  return r.ok ? r.text : null;
 }
 
 function parseItems(html) {
@@ -129,21 +134,25 @@ function seasonSlugOf(code) {
 async function fetchEuDrop(seasonCode) {
   const slug = seasonSlugOf(seasonCode);
   const idxUrl = `https://www.supremecommunity.com/season/${slug}/times/eu/`;
-  const idxHtml = await get(idxUrl);
-  if (!idxHtml) return null;
+  const idx = await getInfo(idxUrl);
+  if (!idx.ok) return { data: null, err: `idx HTTP ${idx.status || idx.err}` };
   const re = new RegExp(`/season/${slug}/times/eu/(\\d{4}-\\d{2}-\\d{2})/`, "g");
-  const dates = [...new Set([...idxHtml.matchAll(re)].map((m) => m[1]))].sort().reverse();
-  if (!dates.length) return null;
+  const dates = [...new Set([...idx.text.matchAll(re)].map((m) => m[1]))].sort().reverse();
+  if (!dates.length) return { data: null, err: "idx no dates" };
   const latest = dates[0];
-  const detHtml = await get(`https://www.supremecommunity.com/season/${slug}/times/eu/${latest}/`);
-  const items = parseEuSellout(detHtml);
-  if (!items.length) return null;
+  const det = await getInfo(`https://www.supremecommunity.com/season/${slug}/times/eu/${latest}/`);
+  if (!det.ok) return { data: null, err: `det HTTP ${det.status || det.err}` };
+  const items = parseEuSellout(det.text);
+  if (!items.length) return { data: null, err: "det 0 items" };
   return {
-    season: slug,
-    date: latest,
-    updated: new Date().toISOString(),
-    source: "supremecommunity-eu",
-    items,
+    data: {
+      season: slug,
+      date: latest,
+      updated: new Date().toISOString(),
+      source: "supremecommunity-eu",
+      items,
+    },
+    err: null,
   };
 }
 
@@ -163,7 +172,8 @@ async function main() {
   }
 
   const prev = JSON.parse(await fs.readFile("droplist.json", "utf8").catch(() => "null"));
-  const euFresh = await fetchEuDrop(SEASON);
+  const euRes = await fetchEuDrop(SEASON);
+  const euFresh = euRes.data;
   const euDrop = euFresh || prev?.euDrop || null;
 
   const now = {
@@ -187,7 +197,8 @@ async function main() {
   }
 
   await fs.writeFile("droplist.json", JSON.stringify(now, null, 1));
-  console.log(`${now.week}주차 / drops.gg ${now.items.length}개 / EU ${now.euDrop ? `${now.euDrop.date} (${now.euDrop.items.length}개)` : "없음"}`);
+  const euMode = euFresh ? "live" : `cached(${euRes.err || "err"})`;
+  console.log(`${now.week}주차 / drops.gg ${now.items.length}개 / EU ${now.euDrop ? `${now.euDrop.date} (${now.euDrop.items.length}개, ${euMode})` : `없음(${euRes.err})`}`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
