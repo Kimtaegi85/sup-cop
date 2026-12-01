@@ -204,14 +204,22 @@ assert.equal(findPp({ querySelector: (s) => s.includes("process payment") ? enDi
 assert.equal(findPp({ querySelector: (s) => s === "paypal-button" ? pbDis : null }), null, "disabled shadow 버튼이면 호스트 클릭 금지");
 assert.equal(findPp({ querySelector: (s) => s === "paypal-button" ? pbEn : null }), enInner);
 
-// 12. panel-helper.user.js 구문 + /checkouts/cn/ 팝업 + 마켓별 hydrate + 신규 입력 skip 체크
+// 12. panel-helper.user.js v2.7.0 구문 + /checkouts/cn/ 팝업 + 마켓별 hydrate + 신규 입력 skip + PayPal 수동 체크
 const helper = fs.readFileSync("dist/panel-helper.user.js", "utf8");
 new Function(helper);
+assert.match(helper, /@version\s+2\.7\.0/);
+assert.match(helper, /@match\s+https:\/\/www\.paypal\.com\/\*/);
+assert.match(helper, /window\.__COP_HELPER_VER__\s*=\s*"2\.7\.0"/);
 assert.match(helper, /\/checkouts\/cn\//);
 assert.match(helper, /getElementById\("mUS"\)\?\.classList\.contains\("on"\)/);
 assert.match(helper, /"pollFast",\s*"minSubmit"/);
+assert.match(helper, /"m",\s*"p",\s*"targets",\s*"presets"/);
+assert.match(helper, /cop-ppcheck/);
+assert.match(helper, /__cop:\s*"paypal-session"/);
+assert.match(helper, /ALLOWED_PANEL_ORIGIN/);
+assert.match(helper, /getElementById\("cop-cockpit"\)/);
 
-// 13. 패널 DEF_DELAY 초기화 순서(TDZ 부팅 크래시 방지) + v1->v2 마이그레이션 + 유저스크립트 loadCfg v4.7->v4.8 마이그레이션
+// 13. 패널 DEF_DELAY 초기화 순서(TDZ 부팅 크래시 방지) + v1->v2 마이그레이션 + presets 초기화 + 유저스크립트 loadCfg v4.7->v4.8 마이그레이션
 const panelBootM = ph.match(/const DEF_DELAY[\s\S]*?const S = \{[\s\S]*?\};[\s\S]*?\/\* panel-load \*\/[\s\S]*?\n\}/);
 assert.ok(panelBootM, "DEF_DELAY 가 const S = { cfg: load() } 보다 먼저 선언되어야 함");
 const runPanelBoot = (stored) => new Function("LS", "localStorage", panelBootM[0] + "\nreturn S.cfg;")(
@@ -221,11 +229,13 @@ const runPanelBoot = (stored) => new Function("LS", "localStorage", panelBootM[0
 const pFresh = runPanelBoot(null);
 assert.equal(pFresh.delay.atc, 350);
 assert.equal(pFresh.delay.minSubmit, 2200);
+assert.deepEqual(pFresh.presets, { KR: {}, US: {} }, "신규 부팅 시 presets 기본 객체 초기화");
 const pMig = runPanelBoot(JSON.stringify({ delay: { atc: 2500, chk: 2500, jit: 25 } }));
 assert.equal(pMig.delay.atc, 350, "구버전 2500/2500 기본값은 350/350 으로 1회 마이그레이션");
 assert.equal(pMig.delay.chk, 350);
-const pCustom = runPanelBoot(JSON.stringify({ delay: { v: 2, atc: 2500, chk: 2500, jit: 10 } }));
+const pCustom = runPanelBoot(JSON.stringify({ delay: { v: 2, atc: 2500, chk: 2500, jit: 10 }, presets: { US: { "DE": { m: { zone: "DE" } } } } }));
 assert.equal(pCustom.delay.atc, 2500, "v2 에서 사용자가 직접 설정한 2500 은 유지");
+assert.equal(pCustom.presets.US.DE.m.zone, "DE", "저장된 presets 보존");
 
 const loadCfgFn = build(us, /\/\* load-cfg \*\/[\s\S]*?\n  \}\n/, "loadCfg", ["DEFAULT_CFG", "LS", "localStorage"]);
 const DEF_US = { pollMs: 8000, pollFastMs: 900, atcDelayMs: 350, checkoutDelayMs: 350, atcDelayFastMs: 350, checkoutDelayFastMs: 350, preloadMs: 450, minSubmitMs: 2200, cfgVer: 3 };
@@ -235,4 +245,71 @@ assert.deepEqual({ pollMs: uMig.pollMs, pollFastMs: uMig.pollFastMs, atc: uMig.a
 const uCustom = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ cfgVer: 3, pollMs: 200, atcDelayMs: 2500 }) })();
 assert.equal(uCustom.pollMs, 200, "v3 사용자 커스텀 pollMs 는 유지");
 
-console.log(`selftest ok (${cases.length} target cases, ${sizePairs.length} sizes, delayFor, myState, timing, boot/migrations, US checkout/PayPal/shipping/helper guards, panel syntax)`);
+// 14. 패널 보안/프로토콜 가드: innerHTML 0건, strict postMessage origin, syncOnly 페이로드, 필수 ID 보존
+assert.equal(/\.\s*innerHTML\s*=/.test(ph), false, "panel.src.html 에 innerHTML 대입 금지 (XSS 방지)");
+assert.match(ph, /ev\.origin === "https:\/\/www\.paypal\.com" && d\.__cop === "paypal-session"/);
+assert.match(ph, /\(ev\.origin === "https:\/\/shop\.supreme\.com" \|\| ev\.origin === "https:\/\/us\.supreme\.com"\) && d\.__cop === "cop-synced"/);
+assert.match(ph, /function preSyncStore\(\)[\s\S]*?syncOnly:\s*true/);
+for (const reqId of ["mKR", "mUS", "geo", "pollStat", "btnLock", "btnScript", "secDrop", "dropItems", "items", "targets", "tgtChips", "btnArm", "btnWatch", "btnStop", "btnStandby", "btnRemoteArm", "btnRemoteStop", "email", "firstName", "lastName", "address1", "city", "zone", "postalCode", "phone", "cardNumber", "cardExp", "cardCvv", "cardName", "ghToken", "log", "bnGeo", "cop-cockpit"]) {
+  assert.ok(ph.includes(`id="${reqId}"`), `panel.src.html 필수 ID 누락: ${reqId}`);
+}
+
+// 15. supreme-cop.latest.user.js v4.9.0: syncOnly 가드 + origin 검증 + isRawJsonPage + checkProfileReadiness + postMessage origin
+assert.match(us, /@version\s+4\.9\.0/);
+assert.match(us, /ev\.origin !== "https:\/\/checkout\.pci\.shopifyinc\.com"/);
+assert.match(us, /ev\.origin !== "https:\/\/checkout\.shopify\.com"/);
+assert.match(us, /PARENT_ORIGIN_RE\.test\(ev\.origin\)/);
+assert.match(us, /else if \(STATE\.syncOnly\)/);
+
+const mkConfigHash = build(us, /const ALLOWED_RETURN_ORIGIN[\s\S]*?\/\* config-hash \*\/[\s\S]*?\n  \}\n/, "configFromHash", [
+  "location", "CFG", "STATE", "MARKET", "saveCfg", "history", "log", "window", "sessionStorage",
+]);
+const b64urlEnc = (obj) => Buffer.from(JSON.stringify(obj), "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+{
+  const posted = [];
+  const logs = [];
+  let saved = 0;
+  const CFG = { profile: {}, payment: {}, targets: [], autoSubmit: false, standby: true };
+  const STATE = { syncOnly: false };
+  const hashObj = {
+    profile: { email: "u@example.com", address1: "123 Main St" },
+    targets: [{ kw: ["box", "logo"], sizes: ["L"] }],
+    syncOnly: true,
+    standby: false,
+    autoSubmit: true,
+    returnOrigin: "https://evil.example.com",
+  };
+  const runHash = mkConfigHash(
+    { hash: "#cop=" + b64urlEnc(hashObj), pathname: "/pages/shop", search: "" },
+    CFG, STATE, "US", () => { saved++; }, { replaceState: () => {} }, (m) => logs.push(m),
+    { opener: { postMessage: (msg, orig) => posted.push({ msg, orig }) } },
+    { setItem: () => {} },
+  );
+  assert.equal(runHash(), true);
+  assert.equal(STATE.syncOnly, true, "syncOnly 플래그 설정");
+  assert.equal(saved, 1, "saveCfg 호출");
+  assert.equal(CFG.standby, true, "syncOnly 는 기존 standby 값을 덮어쓰면 안 됨");
+  assert.equal(CFG.autoSubmit, false, "syncOnly 는 기존 autoSubmit 값을 덮어쓰면 안 됨");
+  assert.equal(CFG.profile.email, "u@example.com");
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].msg.__cop, "cop-synced");
+  assert.equal(posted[0].msg.market, "US");
+  assert.equal(posted[0].orig, "https://kimtaegi85.github.io", "비허용 returnOrigin 은 프로덕션 origin 으로 폴백");
+}
+
+const mkRawJson = build(us, /function isRawJsonPage\(\) \{[\s\S]*?\n  \}\n/, "isRawJsonPage", ["document", "location"]);
+assert.equal(mkRawJson({ contentType: "application/json" }, { pathname: "/meta.json" })(), true);
+assert.equal(mkRawJson({ contentType: "text/html" }, { pathname: "/meta.json" })(), true);
+assert.equal(mkRawJson({ contentType: "text/html" }, { pathname: "/cart.js" })(), true);
+assert.equal(mkRawJson({ contentType: "text/html" }, { pathname: "/pages/shop" })(), false);
+
+const checkProf = build(us, /\/\* preflight-check \*\/[\s\S]*?\n  \}\n/, "checkProfileReadiness")();
+const okUS = checkProf({ email: "a@b.com", firstName: "T", lastName: "K", postalCode: "19720", address1: "1 St", city: "New Castle", zone: "DE", phone: "3025551234" }, "US");
+assert.equal(okUS.ok, true);
+const badUS = checkProf({ email: "bad", firstName: "T", lastName: "K", postalCode: "123", address1: "1 St", city: "NY", zone: "Delaware", phone: "" }, "US");
+assert.equal(badUS.ok, false);
+assert.ok(badUS.missing.includes("전화"));
+assert.ok(badUS.warnings.includes("US 주코드 2자리"));
+assert.ok(badUS.warnings.includes("US 우편번호 5자리"));
+
+console.log(`selftest ok (${cases.length} target cases, ${sizePairs.length} sizes, delayFor, myState, timing, boot/migrations, US checkout/PayPal/shipping/helper v2.7/syncOnly/preflight/security guards, panel syntax)`);

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Supreme Drop Cop (KR/US)
 // @namespace    aside.supreme.cop
-// @version      4.8.1
+// @version      4.9.0
 // @description  슈프림 드랍 감지 -> 사이즈 선택 -> 카트 담기 -> 체크아웃 자동입력 (KR Global-e / US Shopify)
 // @match        https://shop.supreme.com/*
 // @match        https://us.supreme.com/*
@@ -123,6 +123,8 @@
   const STATE = {
     armed: false,
     busy: false,
+    syncOnly: false,
+    preflightBusy: false,
     seen: new Set(),
     availSeen: new Map(), // handle -> Set(variantId) 기준선 시점 재고
     queue: 0,
@@ -130,6 +132,7 @@
     calibrated: false,
     pollTimer: null,
     pollGen: 0,
+    cdTimer: null,
     logLines: [],
   };
 
@@ -760,6 +763,9 @@
 
   /* ---------------- 부팅 ---------------- */
 
+  const ALLOWED_RETURN_ORIGIN = /^https:\/\/kimtaegi85\.github\.io$|^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/;
+
+  /* config-hash */
   function configFromHash() {
     const m = location.hash.match(/cop=([A-Za-z0-9_-]+)/);
     if (!m) return false;
@@ -768,12 +774,12 @@
       const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
       const cfg = JSON.parse(new TextDecoder().decode(bytes));
       const isCheckoutRoute = /^\/(cart|checkouts)\//.test(location.pathname);
+      const isSyncOnly = cfg.syncOnly === true && !isCheckoutRoute;
       const prevAuto = CFG.autoSubmit;
       const prevStandby = CFG.standby;
       if (cfg.profile) CFG.profile = Object.assign(CFG.profile, cfg.profile);
       if (cfg.payment) CFG.payment = Object.assign(CFG.payment, cfg.payment);
       if (cfg.targets) CFG.targets = cfg.targets;
-      if (typeof cfg.autoSubmit === "boolean" && !isCheckoutRoute) CFG.autoSubmit = cfg.autoSubmit;
       if (typeof cfg.pollMs === "number") CFG.pollMs = cfg.pollMs;
       if (typeof cfg.pollFastMs === "number") CFG.pollFastMs = cfg.pollFastMs;
       if (typeof cfg.atcDelayMs === "number") CFG.atcDelayMs = cfg.atcDelayMs;
@@ -782,13 +788,16 @@
       if (typeof cfg.rampAtMs === "number") CFG.rampAtMs = cfg.rampAtMs;
       if (typeof cfg.preload === "boolean") CFG.preload = cfg.preload;
       if (typeof cfg.preloadMs === "number") CFG.preloadMs = cfg.preloadMs;
-      if (typeof cfg.remote === "boolean") CFG.remote = cfg.remote;
-      if (!isCheckoutRoute) CFG.standby = !!cfg.standby; // 일반 ARM 시 이전 localStorage 의 standby:true 잔류 방지
-      if (cfg.remoteUrl) CFG.remoteUrl = cfg.remoteUrl;
-      if (cfg.ghToken) CFG.ghToken = cfg.ghToken;
       if (typeof cfg.atcDelayFastMs === "number") CFG.atcDelayFastMs = cfg.atcDelayFastMs;
       if (typeof cfg.checkoutDelayFastMs === "number") CFG.checkoutDelayFastMs = cfg.checkoutDelayFastMs;
       if (typeof cfg.jitter === "number") CFG.jitter = cfg.jitter;
+      if (!isSyncOnly) {
+        if (typeof cfg.autoSubmit === "boolean" && !isCheckoutRoute) CFG.autoSubmit = cfg.autoSubmit;
+        if (typeof cfg.remote === "boolean") CFG.remote = cfg.remote;
+        if (!isCheckoutRoute) CFG.standby = !!cfg.standby; // 일반 ARM 시 이전 localStorage 의 standby:true 잔류 방지
+        if (cfg.remoteUrl) CFG.remoteUrl = cfg.remoteUrl;
+        if (cfg.ghToken) CFG.ghToken = cfg.ghToken;
+      }
       saveCfg();
       // 체크아웃/카트 팝업의 autoSubmit 은 현재 탭 메모리에만 적용 (ARM 탭 localStorage 오염 방지)
       if (isCheckoutRoute) {
@@ -799,6 +808,26 @@
         }
       }
       try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+      if (isSyncOnly) {
+        STATE.syncOnly = true;
+        log("패널 설정 캐시 동기화 완료", "ok");
+        if (window.opener) {
+          const targetOrigin = (typeof cfg.returnOrigin === "string" && ALLOWED_RETURN_ORIGIN.test(cfg.returnOrigin))
+            ? cfg.returnOrigin
+            : "https://kimtaegi85.github.io";
+          try {
+            window.opener.postMessage({
+              __cop: "cop-synced",
+              ok: true,
+              market: MARKET,
+              hasProfile: Boolean(CFG.profile && CFG.profile.email && CFG.profile.address1),
+              targets: Array.isArray(CFG.targets) ? CFG.targets.length : 0,
+              ts: Date.now(),
+            }, targetOrigin);
+          } catch (e) {}
+        }
+        return true;
+      }
       log("패널 설정 수신");
       return true;
     } catch (e) {
@@ -809,9 +838,17 @@
 
   function syncArmBtn() {
     const b = document.getElementById("cop-arm");
-    if (!b) return;
-    b.textContent = STATE.armed ? "STOP" : "ARM";
-    b.className = STATE.armed ? "warn" : "";
+    if (b) {
+      b.textContent = STATE.armed ? "STOP" : "ARM";
+      b.className = STATE.armed ? "warn" : "arm";
+    }
+    const dot = document.getElementById("cop-status-dot");
+    if (dot) dot.className = "dot" + (STATE.armed ? " on" : "");
+    const st = document.getElementById("cop-status-txt");
+    if (st) {
+      st.textContent = STATE.armed ? "ARMED" : "IDLE";
+      st.className = "st" + (STATE.armed ? " on" : "");
+    }
   }
 
   async function arm() {
@@ -958,62 +995,258 @@
 
   /* ---------------- 패널 ---------------- */
 
+  function isRawJsonPage() {
+    if (document.contentType && document.contentType.toLowerCase().includes("json")) return true;
+    if (/\.json$/i.test(location.pathname) || location.pathname === "/cart.js") return true;
+    return false;
+  }
+
+  /* preflight-check */
+  function checkProfileReadiness(prof, market) {
+    const p = prof || {};
+    const req = [
+      ["email", "이메일"],
+      ["firstName", "이름"],
+      ["lastName", "성"],
+      ["postalCode", "우편번호"],
+      ["address1", "주소"],
+      ["city", "도시"],
+      ["zone", "주/도"],
+      ["phone", "전화"],
+    ];
+    const missing = req.filter(([k]) => !String(p[k] || "").trim()).map(([, lbl]) => lbl);
+    const warnings = [];
+    if (p.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(p.email).trim())) warnings.push("이메일 형식");
+    if (market === "US") {
+      if (p.zone && !/^[A-Za-z]{2}$/.test(String(p.zone).trim())) warnings.push("US 주코드 2자리");
+      if (p.postalCode && !/^\d{5}(-\d{4})?$/.test(String(p.postalCode).trim())) warnings.push("US 우편번호 5자리");
+    }
+    return { ok: missing.length === 0 && warnings.length === 0, missing, warnings };
+  }
+
+  function setHudPill(id, text, state) {
+    const p = document.getElementById(id);
+    if (!p) return;
+    p.textContent = text;
+    p.className = "rd-pill" + (state ? " " + state : "");
+  }
+
+  function refreshProfilePill() {
+    const res = checkProfileReadiness(CFG.profile, MARKET);
+    if (res.ok) setHudPill("cop-rd-prof", "Profile · OK", "ok");
+    else if (res.missing.length) setHudPill("cop-rd-prof", `Profile · ${res.missing.length}누락`, "err");
+    else setHudPill("cop-rd-prof", `Profile · 주의`, "warn");
+    return res;
+  }
+
+  async function runPreflight() {
+    if (STATE.preflightBusy) return;
+    STATE.preflightBusy = true;
+    const btn = document.getElementById("cop-preflight");
+    if (btn) { btn.disabled = true; btn.textContent = "점검 중…"; }
+    setHudPill("cop-rd-geo", "IP/Geo · …", "");
+    setHudPill("cop-rd-cat", "Catalog · …", "");
+    log("=== 사전점검 시작 (읽기 전용) ===", "q");
+    try {
+      // 1. /meta.json check (마켓 일치 + RTT)
+      let geoMsg = "";
+      try {
+        const t0 = performance.now();
+        const r = await fetch("/meta.json?t=" + Date.now(), { cache: "no-store" });
+        const rttGeo = Math.round(performance.now() - t0);
+        if (!r.ok) {
+          setHudPill("cop-rd-geo", `IP/Geo · HTTP${r.status}`, "err");
+          geoMsg = `HTTP ${r.status} (${rttGeo}ms)`;
+        } else {
+          const meta = await r.json().catch(() => null);
+          const ships = Array.isArray(meta?.ships_to_countries) ? meta.ships_to_countries : [];
+          if (ships.includes(MARKET)) {
+            setHudPill("cop-rd-geo", `IP/Geo · ${MARKET} ${rttGeo}ms`, "ok");
+            geoMsg = `${MARKET} 정상 (${rttGeo}ms)`;
+          } else {
+            setHudPill("cop-rd-geo", "IP/Geo · 우회실패", "err");
+            geoMsg = `FAIL — ${MARKET} 미포함 (${ships.slice(0, 3).join(",") || "none"}, ${rttGeo}ms) PAC/프록시 확인!`;
+          }
+        }
+      } catch (e) {
+        setHudPill("cop-rd-geo", "IP/Geo · 오류", "err");
+        geoMsg = "오류: " + e.message;
+      }
+      log(`점검 [IP/Geo]: ${geoMsg}`, geoMsg.includes("정상") ? "ok" : "err");
+
+      // 2. /pages/shop readCatalog() check
+      let catMsg = "";
+      const t1 = performance.now();
+      const cat = await readCatalog();
+      const rttCat = Math.round(performance.now() - t1);
+      if (cat.queued) {
+        setHudPill("cop-rd-cat", `Catalog · 큐`, "warn");
+        catMsg = `큐 감지 (${cat.status || "html"}, ${rttCat}ms)`;
+        log(`점검 [Catalog]: ${catMsg}`, "warn");
+      } else if (cat.hasCatalog) {
+        setHudPill("cop-rd-cat", `Catalog · ${cat.products.length}개`, "ok");
+        catMsg = `${cat.products.length}개 상품 (${rttCat}ms)`;
+        log(`점검 [Catalog]: ${catMsg}`, "ok");
+      } else if (cat.handles && cat.handles.length) {
+        setHudPill("cop-rd-cat", `Catalog · 핸들${cat.handles.length}`, "warn");
+        catMsg = `products-json 없음, 핸들 ${cat.handles.length}개 (${rttCat}ms)`;
+        log(`점검 [Catalog]: ${catMsg}`, "warn");
+      } else {
+        setHudPill("cop-rd-cat", "Catalog · 실패", "err");
+        catMsg = cat.error ? cat.error : `응답 실패 (${cat.status || "-"}, ${rttCat}ms)`;
+        log(`점검 [Catalog]: ${catMsg}`, "err");
+      }
+
+      // 3. /cart.js check
+      try {
+        const t2 = performance.now();
+        const cr = await fetch("/cart.js?t=" + Date.now(), { cache: "no-store" });
+        const rttCart = Math.round(performance.now() - t2);
+        if (cr.ok) {
+          const cj = await cr.json().catch(() => ({}));
+          const cnt = typeof cj.item_count === "number" ? cj.item_count : "?";
+          log(`점검 [Cart]: 200 OK (담긴 수량 ${cnt}개, ${rttCart}ms)`, "ok");
+        } else {
+          log(`점검 [Cart]: HTTP ${cr.status} (${rttCart}ms)`, "warn");
+        }
+      } catch (e) {
+        log(`점검 [Cart]: 오류 (${e.message})`, "err");
+      }
+
+      // 4. Profile/Shipping check
+      const prof = refreshProfilePill();
+      if (prof.ok) {
+        log(`점검 [Profile]: ${MARKET} 필수 필드 8종 OK (타깃 ${CFG.targets.length}개)`, "ok");
+      } else {
+        const parts = [];
+        if (prof.missing.length) parts.push("누락: " + prof.missing.join(", "));
+        if (prof.warnings.length) parts.push("형식: " + prof.warnings.join(", "));
+        log(`점검 [Profile]: ${parts.join(" / ")}`, prof.missing.length ? "err" : "warn");
+      }
+    } finally {
+      STATE.preflightBusy = false;
+      if (btn) { btn.disabled = false; btn.textContent = "사전점검"; }
+    }
+  }
+
+  function formatDropCountdown(targetMs) {
+    if (!targetMs) return "T---:--:--";
+    const diff = targetMs - Date.now();
+    if (diff <= 0) return "T-00:00:00";
+    const sec = Math.floor(diff / 1000);
+    const hh = String(Math.floor(sec / 3600)).padStart(2, "0");
+    const mm = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+    const ss = String(sec % 60).padStart(2, "0");
+    return `T-${hh}:${mm}:${ss}`;
+  }
+
   function renderPanel() {
-    if (document.getElementById("cop-panel")) return;
+    if (isRawJsonPage() || document.getElementById("cop-panel") || !document.head || !document.body) return;
     const css = document.createElement("style");
     css.textContent = `
-      #cop-panel{position:fixed;right:14px;bottom:14px;z-index:2147483647;width:268px;
-        font:12px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-        background:#111;color:#eee;border:1px solid #333;border-radius:10px;
-        box-shadow:0 8px 28px rgba(0,0,0,.5);overflow:hidden}
-      #cop-panel .hd{display:flex;align-items:center;gap:6px;padding:8px 10px;background:#1b1b1b;cursor:move}
-      #cop-panel .hd b{flex:1;font-size:12px;letter-spacing:.04em}
-      #cop-panel .bd{padding:8px 10px;max-height:60vh;overflow:auto}
-      #cop-panel label{display:block;margin:6px 0 2px;color:#9a9a9a;font-size:11px}
+      #cop-panel{position:fixed;right:14px;bottom:14px;z-index:2147483647;width:302px;
+        font:11.5px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+        background:#0b0c0f;color:#e6e8ee;border:1px solid #242731;border-radius:10px;
+        box-shadow:0 12px 34px rgba(0,0,0,.65);overflow:hidden}
+      #cop-panel .hd{display:flex;align-items:center;gap:6px;padding:7px 9px;background:#12141a;
+        border-bottom:1px solid #1f222b;cursor:move;user-select:none}
+      #cop-panel .dot{width:7px;height:7px;border-radius:50%;background:#525866;flex:none}
+      #cop-panel .dot.on{background:#22c55e;box-shadow:0 0 8px #22c55e}
+      #cop-panel .hd b{font-size:11px;letter-spacing:.08em;color:#f3f4f6}
+      #cop-panel #cop-market{font-size:10px;font-weight:700;padding:1px 5px;border-radius:4px;background:#1d4ed8;color:#fff}
+      #cop-panel #cop-cd{margin-left:auto;font:10.5px/1.2 ui-monospace,Menlo,monospace;color:#9ca3af;
+        background:#090a0d;border:1px solid #20232c;border-radius:4px;padding:2px 5px}
+      #cop-panel #cop-cd.soon{color:#fbbf24;border-color:#574011}
+      #cop-panel #cop-cd.hot{color:#f87171;border-color:#611c1c}
+      #cop-panel .st{font-size:9.5px;font-weight:700;letter-spacing:.04em;color:#7f8796}
+      #cop-panel .st.on{color:#4ade80}
+      #cop-panel #cop-min{padding:1px 6px;font-size:11px;line-height:1.3;min-width:22px}
+      #cop-panel .bd{padding:8px 9px;max-height:72vh;overflow:auto}
+      #cop-panel .rd-strip{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-bottom:7px}
+      #cop-panel .rd-pill{font-size:10px;text-align:center;padding:3px 4px;border-radius:5px;
+        background:#13161d;border:1px solid #252a36;color:#9aa1b0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      #cop-panel .rd-pill.ok{color:#4ade80;border-color:#1c472d;background:#0c1c13}
+      #cop-panel .rd-pill.warn{color:#fbbf24;border-color:#523b12;background:#1d1609}
+      #cop-panel .rd-pill.err{color:#f87171;border-color:#5b1f1f;background:#210c0c}
+      #cop-panel .row{display:flex;gap:5px;margin-top:5px}
+      #cop-panel .row button{flex:1}
+      #cop-panel button{background:#181b22;color:#dce0e8;border:1px solid #2c313d;border-radius:6px;
+        padding:5px 7px;font-size:11px;font-weight:600;cursor:pointer;transition:border-color .15s}
+      #cop-panel button:hover{border-color:#4b5563}
+      #cop-panel button:disabled{opacity:.5;cursor:wait}
+      #cop-panel button.arm{background:#166534;border-color:#22c55e;color:#fff}
+      #cop-panel button.on{background:#0f5132;border-color:#198754;color:#d1fae5}
+      #cop-panel button.warn{background:#991b1b;border-color:#ef4444;color:#fff}
+      #cop-panel #cop-edit-wrap{display:none;margin-top:7px;padding-top:7px;border-top:1px solid #1f222b}
+      #cop-panel label{display:block;margin:5px 0 2px;color:#8c93a3;font-size:10.5px}
       #cop-panel input[type=text],#cop-panel input[type=password],#cop-panel textarea{
-        width:100%;box-sizing:border-box;background:#000;color:#eee;border:1px solid #333;
-        border-radius:6px;padding:4px 6px;font:11px/1.4 monospace}
-      #cop-panel button{background:#2a2a2a;color:#eee;border:1px solid #444;border-radius:6px;
-        padding:5px 9px;font-size:11px;cursor:pointer}
-      #cop-panel button.on{background:#0a7c3f;border-color:#0a7c3f}
-      #cop-panel button.warn{background:#7c2a0a;border-color:#7c2a0a}
-      #cop-log{height:110px;overflow:auto;background:#000;border:1px solid #222;border-radius:6px;
-        padding:5px;font:10px/1.5 monospace;color:#8fd}
-      #cop-log .err{color:#f88}#cop-log .warn{color:#fc8}#cop-log .q{color:#8cf}#cop-log .ok{color:#7f7}
-      .row{display:flex;gap:6px;margin-top:8px}
+        width:100%;box-sizing:border-box;background:#060709;color:#eee;border:1px solid #262a35;
+        border-radius:5px;padding:4px 6px;font:11px/1.35 ui-monospace,Menlo,monospace}
+      #cop-panel .g2{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+      #cop-log{height:105px;overflow:auto;background:#060709;border:1px solid #1d2028;border-radius:6px;
+        padding:5px 6px;margin-top:7px;font:10px/1.45 ui-monospace,Menlo,monospace;color:#8fd}
+      #cop-log .err{color:#f87171}#cop-log .warn{color:#fbbf24}#cop-log .q{color:#7dd3fc}#cop-log .ok{color:#4ade80}
     `;
     document.head.appendChild(css);
 
     const el = document.createElement("div");
     el.id = "cop-panel";
     el.innerHTML = `
-      <div class="hd"><b>SUPREME COP</b><span id="cop-market" style="font-size:10px;padding:1px 5px;border-radius:4px;background:#333">—</span><button id="cop-min">–</button></div>
+      <div class="hd">
+        <span id="cop-status-dot" class="dot"></span>
+        <b>SUP-COP</b>
+        <span id="cop-market">—</span>
+        <span id="cop-cd" title="다음 드랍 카운트다운">T---:--:--</span>
+        <span id="cop-status-txt" class="st">IDLE</span>
+        <button id="cop-min" type="button">–</button>
+      </div>
       <div class="bd">
-        <label>타깃 (한 줄에 하나 · "키워드;핸들;사이즈" — 핸들 있으면 그 색만)</label>
-        <textarea id="cop-targets" rows="3"></textarea>
-        <label>이메일</label><input id="cop-email" type="text">
-        <label>성 / 이름</label><input id="cop-name" type="text" placeholder="Kim Taeki">
-        <label>우편번호 / 주소</label><input id="cop-zip" type="text"><input id="cop-addr" type="text" style="margin-top:3px">
-        <label>도시 / 주 코드(US: DE · KR: KR-11)</label><input id="cop-city" type="text"><input id="cop-zone" type="text" style="margin-top:3px">
-        <label>전화</label><input id="cop-phone" type="text">
-        <label>카드번호 / MM/YY / CVV</label>
-        <input id="cop-card" type="text"><input id="cop-exp" type="text" style="margin-top:3px">
-        <input id="cop-cvv" type="text" style="margin-top:3px">
-        <label>카드명의</label><input id="cop-cname" type="text">
-        <div id="cop-kr-only">
-          <label>생년월일 / PIN2 / 통관부호 (KR 전용)</label>
-          <input id="cop-dob" type="text" placeholder="YYYY-MM-DD">
-          <input id="cop-pin" type="text" style="margin-top:3px">
-          <input id="cop-pcc" type="text" style="margin-top:3px">
+        <div class="rd-strip">
+          <span id="cop-rd-geo" class="rd-pill">IP/Geo · ?</span>
+          <span id="cop-rd-cat" class="rd-pill">Catalog · ?</span>
+          <span id="cop-rd-prof" class="rd-pill">Profile · ?</span>
+        </div>
+        <div class="row" style="margin-top:0">
+          <button id="cop-arm" type="button" class="arm">ARM</button>
+          <button id="cop-preflight" type="button">사전점검</button>
+          <button id="cop-test" type="button">리허설</button>
         </div>
         <div class="row">
-          <button id="cop-arm">ARM</button>
-          <button id="cop-save">저장</button>
-          <button id="cop-test">리허설</button>
+          <button id="cop-auto" type="button">자동제출 OFF</button>
+          <button id="cop-autoarm" type="button">예약 OFF</button>
+          <button id="cop-edit-toggle" type="button">설정 편집 ▾</button>
         </div>
-        <div class="row">
-          <button id="cop-auto">자동제출 OFF</button>
-          <button id="cop-autoarm">예약 OFF</button>
+        <div id="cop-edit-wrap">
+          <label>타깃 ("키워드;핸들;사이즈")</label>
+          <textarea id="cop-targets" rows="3"></textarea>
+          <label>이메일</label><input id="cop-email" type="text">
+          <label>성 이름</label><input id="cop-name" type="text" placeholder="Kim Taeki">
+          <div class="g2">
+            <div><label>우편번호</label><input id="cop-zip" type="text"></div>
+            <div><label>주 코드(DE / KR-11)</label><input id="cop-zone" type="text"></div>
+          </div>
+          <label>주소</label><input id="cop-addr" type="text">
+          <div class="g2">
+            <div><label>도시</label><input id="cop-city" type="text"></div>
+            <div><label>전화</label><input id="cop-phone" type="text"></div>
+          </div>
+          <label>카드번호</label><input id="cop-card" type="text">
+          <div class="g2">
+            <div><label>MM/YY</label><input id="cop-exp" type="text"></div>
+            <div><label>CVV</label><input id="cop-cvv" type="text"></div>
+          </div>
+          <label>카드명의</label><input id="cop-cname" type="text">
+          <div id="cop-kr-only">
+            <label>생년월일 / PIN2 / 통관부호 (KR)</label>
+            <input id="cop-dob" type="text" placeholder="YYYY-MM-DD">
+            <div class="g2" style="margin-top:3px">
+              <input id="cop-pin" type="text">
+              <input id="cop-pcc" type="text">
+            </div>
+          </div>
+          <div class="row">
+            <button id="cop-save" type="button" class="on">설정 저장</button>
+          </div>
         </div>
         <div id="cop-log"></div>
       </div>`;
@@ -1052,6 +1285,47 @@
     armBtn2.textContent = "예약 " + (CFG.autoArm ? "ON" : "OFF");
     armBtn2.classList.toggle("on", CFG.autoArm);
 
+    refreshProfilePill();
+
+    // 드랍 카운트다운 라이브 업데이트
+    if (STATE.cdTimer) clearInterval(STATE.cdTimer);
+    let dropAt = nextDropUtc();
+    const updateCd = () => {
+      const cdEl = document.getElementById("cop-cd");
+      if (!cdEl) return;
+      if (dropAt && Date.now() > dropAt + 3600e3) dropAt = nextDropUtc();
+      const diff = dropAt ? dropAt - Date.now() : 0;
+      cdEl.textContent = formatDropCountdown(dropAt);
+      cdEl.className = diff > 0 && diff < 900e3 ? "hot" : (diff > 0 && diff < 3600e3 ? "soon" : "");
+    };
+    updateCd();
+    STATE.cdTimer = setInterval(updateCd, 1000);
+
+    // 헤더 드래그 이동
+    const hd = el.querySelector(".hd");
+    if (hd) {
+      hd.addEventListener("mousedown", (ev) => {
+        if (ev.target && ev.target.closest("button")) return;
+        const rect = el.getBoundingClientRect();
+        const ox = ev.clientX - rect.left;
+        const oy = ev.clientY - rect.top;
+        el.style.right = "auto";
+        el.style.bottom = "auto";
+        el.style.left = rect.left + "px";
+        el.style.top = rect.top + "px";
+        const onMove = (m) => {
+          el.style.left = Math.max(4, Math.min(window.innerWidth - el.offsetWidth - 4, m.clientX - ox)) + "px";
+          el.style.top = Math.max(4, Math.min(window.innerHeight - 36, m.clientY - oy)) + "px";
+        };
+        const onUp = () => {
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      });
+    }
+
     el.querySelector("#cop-save").onclick = () => {
       CFG.targets = el.querySelector("#cop-targets").value.split("\n").map(parseTargetLine).filter(Boolean);
       const nm = el.querySelector("#cop-name").value.trim().split(/\s+/);
@@ -1076,10 +1350,12 @@
         customsCode: el.querySelector("#cop-pcc").value.trim(),
       };
       saveCfg();
-      log("설정 저장됨");
+      refreshProfilePill();
+      log("설정 저장됨", "ok");
     };
     el.querySelector("#cop-arm").onclick = () => (STATE.armed ? disarm() : arm());
     syncArmBtn();
+    el.querySelector("#cop-preflight").onclick = () => runPreflight();
     el.querySelector("#cop-auto").onclick = () => {
       CFG.autoSubmit = !CFG.autoSubmit; saveCfg();
       autoBtn.textContent = "자동제출 " + (CFG.autoSubmit ? "ON" : "OFF");
@@ -1092,16 +1368,26 @@
       if (CFG.autoArm) autoArmLoop();
     };
     el.querySelector("#cop-test").onclick = () => rehearsal();
+    el.querySelector("#cop-edit-toggle").onclick = () => {
+      const wrap = el.querySelector("#cop-edit-wrap");
+      const open = wrap.style.display === "block";
+      wrap.style.display = open ? "none" : "block";
+      el.querySelector("#cop-edit-toggle").textContent = open ? "설정 편집 ▾" : "설정 편집 ▴";
+    };
     el.querySelector("#cop-min").onclick = () => {
       const bd = el.querySelector(".bd");
-      bd.style.display = bd.style.display === "none" ? "block" : "none";
+      const hide = bd.style.display !== "none";
+      bd.style.display = hide ? "none" : "block";
+      el.querySelector("#cop-min").textContent = hide ? "+" : "–";
     };
 
+    const logBox = document.getElementById("cop-log");
     STATE.logLines.forEach((line) => {
       const d = document.createElement("div");
       d.textContent = line;
-      document.getElementById("cop-log").appendChild(d);
+      logBox.appendChild(d);
     });
+    logBox.scrollTop = logBox.scrollHeight;
   }
 
   // 리허설: 지금 재고 있는 아무 상품으로 감지→담기→체크아웃 전 구간 확인
@@ -1208,6 +1494,7 @@
 
     const acked = new Set();
     const onAck = (ev) => {
+      if (ev.origin !== "https://checkout.pci.shopifyinc.com") return;
       const d = ev.data;
       if (d && d.__cop === "card-filled" && d.field) acked.add(d.field);
     };
@@ -1318,7 +1605,11 @@
 
   async function clickPaypalViaFrame() {
     let clicked = false;
-    const onMsg = (ev) => { const d = ev.data; if (d && d.__cop === "paypal-clicked") clicked = true; };
+    const onMsg = (ev) => {
+      if (ev.origin !== "https://checkout.shopify.com") return;
+      const d = ev.data;
+      if (d && d.__cop === "paypal-clicked") clicked = true;
+    };
     window.addEventListener("message", onMsg);
     try {
       // 상단 Express(PAYPAL_EXPRESS-iframe) 가 아닌 하단 결제 버튼(PAY_WITH_PAYPAL-iframe)만 정확히 클릭
@@ -1624,9 +1915,12 @@
     return enabled(fallback) ? fallback : null;
   }
 
+  const PARENT_ORIGIN_RE = /^https:\/\/(shop\.supreme\.com|us\.supreme\.com|us-production\.myshopify\.com|hk-production-website\.myshopify\.com)$/;
+
   if (HOST === "checkout.shopify.com") {
     let lastClick = 0;
     window.addEventListener("message", (ev) => {
+      if (!PARENT_ORIGIN_RE.test(ev.origin)) return;
       const d = ev.data;
       if (!d || d.__cop !== "paypal") return;
       // 요청된 wallet 종류(예: PAY_WITH_PAYPAL)가 있으면 해당 iframe 만 반응 (상단 Express 오클릭 방지)
@@ -1636,7 +1930,7 @@
       if (b) {
         lastClick = Date.now();
         b.click();
-        try { parent.postMessage({ __cop: "paypal-clicked" }, "*"); } catch (e) {}
+        try { parent.postMessage({ __cop: "paypal-clicked" }, ev.origin); } catch (e) {}
       }
     });
     return;
@@ -1646,6 +1940,7 @@
     // 카드 입력 프레임
     let kickTimer = null;
     window.addEventListener("message", (ev) => {
+      if (!PARENT_ORIGIN_RE.test(ev.origin)) return;
       const d = ev.data;
       if (!d || !d.__cop) return;
       const map = { "number-ltr": "number", "expiry-ltr": "expiry", "verification_value-ltr": "verification_value", "name-ltr": "name" };
@@ -1654,7 +1949,7 @@
       const id = key ? map[key] : null;
       if (!id) return;
 
-      const ack = () => { try { parent.postMessage({ __cop: "card-filled", field: id }, "*"); } catch (e) {} };
+      const ack = () => { try { parent.postMessage({ __cop: "card-filled", field: id }, ev.origin); } catch (e) {} };
       const put = () => {
         const el = document.getElementById(id);
         if (!el) return false;
@@ -1688,6 +1983,9 @@
   // preload 숨은 iframe(/products/*) 등이 전체 스토어프론트 봇을 중복 부팅해 카트를 비우는 것 차단
   if (window !== window.top) return;
 
+  // /meta.json, /cart.js 등 순수 JSON 엔드포인트에는 HUD 나 봇을 주입하지 않음
+  if (isRawJsonPage()) return;
+
   // Shopify Checkout One 이 DOMContentLoaded 전에 URL 해시를 정리할 수 있으므로 document-start 에서 즉시 파싱
   const fromPanel = configFromHash();
 
@@ -1699,6 +1997,7 @@
       } catch (e) {}
     }
     const boot2 = () => {
+      if (isRawJsonPage()) return;
       renderPanel();
       log("체크아웃 페이지 감지 — ARM 가능");
       startTg();
@@ -1711,19 +2010,21 @@
 
   // 스토어프론트
   const boot = () => {
+    if (isRawJsonPage()) return;
     renderPanel();
     log("준비 완료 — 타깃/정보 입력 후 저장, ARM 으로 감시 시작");
     const isCartPopup = location.pathname.startsWith("/cart/");
     if (isCartPopup) log("체크아웃 팝업 — 카트 유지", "q");
-    if (!isCartPopup) autoArmLoop();
+    if (!isCartPopup && !STATE.syncOnly) autoArmLoop();
     // 페이지 자체가 큐 화면이면 감지
     if (looksQueued(200, document.body ? document.body.innerText.slice(0, 3000) : "")) {
       log("현재 큐 화면 — 통과 후 자동 진행", "q");
     }
     if (isCartPopup) { /* 체크아웃 팝업은 설정만 수신하고 자동 ARM 안 함 */ }
+    else if (STATE.syncOnly) { /* 설정 동기화 전용 — 자동 ARM 및 폴링 시작 안 함 */ }
     else if (fromPanel && CFG.standby) log("상주 대기 모드 — 트리거를 기다립니다");
     else if (fromPanel) { log("패널에서 실행됨 → 자동 ARM"); arm(); }
-    if (!isCartPopup && CFG.remote) { log("휴대폰 트리거 대기 시작"); startRemoteWatch(); }
+    if (!isCartPopup && !STATE.syncOnly && CFG.remote) { log("휴대폰 트리거 대기 시작"); startRemoteWatch(); }
     startTg();
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);

@@ -3,207 +3,634 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SUPREME COP</title>
+<title>SUP-COP · Drop Mission Control</title>
 <style>
- :root{color-scheme:dark;--bg:#0a0a0b;--pan:#131315;--line:#26262a;--txt:#e8e8e8;--dim:#8b8b93;--ok:#37d67a;--warn:#ffb020;--err:#ff5c5c;--acc:#4c8dff}
+ :root{
+  color-scheme:dark;
+  --bg:#07080b;
+  --bg2:#0b0d12;
+  --pan:#10131a;
+  --pan2:#151923;
+  --pan3:#1b202d;
+  --line:#212736;
+  --line2:#2f374d;
+  --txt:#edf1f7;
+  --sub:#b3bccd;
+  --dim:#768096;
+  --ok:#10b981;
+  --ok-bg:rgba(16,185,129,.12);
+  --ok-bd:rgba(16,185,129,.35);
+  --warn:#f59e0b;
+  --warn-bg:rgba(245,158,11,.12);
+  --warn-bd:rgba(245,158,11,.35);
+  --err:#ef4444;
+  --err-bg:rgba(239,68,68,.12);
+  --err-bd:rgba(239,68,68,.38);
+  --acc:#3b82f6;
+  --acc2:#38bdf8;
+  --acc-bg:rgba(59,130,246,.14);
+  --acc-bd:rgba(59,130,246,.42);
+  --mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace;
+ }
  *{box-sizing:border-box}
- body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
- .wrap{max-width:1180px;margin:0 auto;padding:18px 16px 60px}
- header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
- h1{font-size:13px;letter-spacing:.16em;color:var(--dim);margin:0;font-weight:700}
+ html,body{margin:0;padding:0;background:var(--bg);color:var(--txt);font:13px/1.5 -apple-system,BlinkMacSystemFont,"Pretendard","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+ body{
+  background-image:
+   radial-gradient(ellipse 75% 38% at 50% -12%,rgba(59,130,246,.14),transparent 70%),
+   radial-gradient(ellipse 50% 30% at 90% 0%,rgba(56,189,248,.07),transparent 65%);
+  min-height:100vh;
+ }
+ code{font-family:var(--mono);font-size:11px;background:#0a0c10;border:1px solid var(--line);border-radius:5px;padding:1px 5px;color:#93c5fd}
+
+ /* Sticky Top Command Bar */
+ .topbar{
+  position:sticky;top:0;z-index:50;
+  background:rgba(7,8,11,.84);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  border-bottom:1px solid var(--line);
+ }
+ .topbar-in{
+  max-width:1360px;margin:0 auto;padding:10px 16px;
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+ }
+ .brand{display:flex;align-items:center;gap:9px;margin-right:4px}
+ .brand-dot{width:9px;height:9px;border-radius:50%;background:var(--acc2);box-shadow:0 0 10px var(--acc2)}
+ .brand h1{margin:0;font-size:13px;font-weight:800;letter-spacing:.16em;color:var(--txt)}
+ .brand-ver{font:600 10px/1 var(--mono);color:var(--acc2);background:var(--acc-bg);border:1px solid var(--acc-bd);padding:3px 6px;border-radius:5px}
+
+ /* Countdown Pill */
+ .cd-box{
+  display:flex;align-items:center;gap:8px;
+  background:var(--pan);border:1px solid var(--line);border-radius:9px;padding:5px 10px;
+ }
+ .cd-lbl{font-size:10px;font-weight:700;letter-spacing:.08em;color:var(--dim);text-transform:uppercase}
+ .cd-time{font:700 13px/1.1 var(--mono);font-variant-numeric:tabular-nums;color:var(--txt)}
+ .cd-sub{font-size:10.5px;color:var(--dim)}
+ .cd-box.warn{border-color:var(--warn-bd);background:var(--warn-bg)}
+ .cd-box.warn .cd-time{color:var(--warn)}
+ .cd-box.err{border-color:var(--err-bd);background:var(--err-bg);animation:cdPulse 1.4s ease-in-out infinite}
+ .cd-box.err .cd-time{color:#fca5a5}
+ @keyframes cdPulse{0%,100%{box-shadow:0 0 0 0 rgba(239,68,68,.25)}50%{box-shadow:0 0 0 5px rgba(239,68,68,0)}}
+
  .sp{flex:1}
- .seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
- .seg button{background:#000;border:0;color:var(--dim);padding:6px 14px;font-size:12px;cursor:pointer}
- .seg button.on{background:var(--acc);color:#fff}
- .pill{font-size:11px;padding:3px 8px;border-radius:20px;border:1px solid var(--line);color:var(--dim)}
- .pill.ok{color:var(--ok);border-color:#1d4a32}.pill.err{color:var(--err);border-color:#4a1d1d}
- .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
- @media(max-width:860px){.grid{grid-template-columns:1fr}}
- section{background:var(--pan);border:1px solid var(--line);border-radius:12px;padding:12px 13px;margin-bottom:12px}
- section h2{font-size:11px;letter-spacing:.12em;color:var(--dim);margin:0 0 10px;font-weight:700}
- label{display:block;font-size:11px;color:var(--dim);margin:7px 0 3px}
- input,select{width:100%;background:#000;border:1px solid var(--line);color:var(--txt);border-radius:7px;padding:7px 9px;font:12px/1.4 inherit}
- button{background:#1a1a1d;border:1px solid var(--line);color:var(--txt);border-radius:7px;padding:7px 11px;font-size:12px;cursor:pointer}
- button:hover{border-color:#3a3a40}
- button.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
- button.go{background:var(--ok);border-color:var(--ok);color:#04250f;font-weight:700}
- button:disabled{opacity:.4;cursor:not-allowed}
- .row{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
- .banner{border-radius:10px;padding:9px 12px;font-size:12px;margin-bottom:12px;display:none}
+ .seg{display:inline-flex;background:#090b10;border:1px solid var(--line);border-radius:9px;padding:2px;gap:2px}
+ .seg button{background:transparent;border:0;color:var(--dim);padding:5px 12px;font-size:12px;font-weight:600;border-radius:7px;cursor:pointer;transition:.15s}
+ .seg button:hover{color:var(--txt)}
+ .seg button.on{background:var(--acc);color:#fff;box-shadow:0 2px 8px rgba(59,130,246,.35)}
+
+ .pill{
+  display:inline-flex;align-items:center;gap:5px;
+  font-size:11px;font-weight:600;padding:4px 9px;border-radius:20px;
+  border:1px solid var(--line);background:var(--pan);color:var(--dim);white-space:nowrap;
+ }
+ .pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.85}
+ .pill.ok{color:var(--ok);border-color:var(--ok-bd);background:var(--ok-bg)}
+ .pill.warn{color:var(--warn);border-color:var(--warn-bd);background:var(--warn-bg)}
+ .pill.err{color:var(--err);border-color:var(--err-bd);background:var(--err-bg)}
+
+ /* Main Container & Workspace Tabs */
+ .wrap{max-width:1360px;margin:0 auto;padding:14px 16px 64px}
+ .nav-tabs{
+  display:flex;align-items:center;gap:6px;margin-bottom:14px;
+  overflow-x:auto;padding-bottom:2px;
+ }
+ .nav-tab{
+  display:inline-flex;align-items:center;gap:7px;
+  background:var(--pan);border:1px solid var(--line);color:var(--sub);
+  border-radius:9px;padding:8px 14px;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;transition:.15s;
+ }
+ .nav-tab:hover{border-color:var(--line2);color:var(--txt);background:var(--pan2)}
+ .nav-tab.on{background:var(--acc-bg);border-color:var(--acc-bd);color:#fff}
+ .tab-badge{font:700 10px/1 var(--mono);padding:2px 6px;border-radius:10px;background:var(--pan3);color:var(--sub);border:1px solid var(--line)}
+ .nav-tab.on .tab-badge{background:var(--acc);border-color:var(--acc);color:#fff}
+ .tab-badge.ok{color:var(--ok);border-color:var(--ok-bd);background:var(--ok-bg)}
+ .tab-badge.warn{color:var(--warn);border-color:var(--warn-bd);background:var(--warn-bg)}
+ .tab-badge.err{color:var(--err);border-color:var(--err-bd);background:var(--err-bg)}
+
+ .tab-panel{display:none}
+ .tab-panel.active{display:block}
+
+ /* Buttons & Inputs */
+ button{
+  background:var(--pan2);border:1px solid var(--line);color:var(--txt);
+  border-radius:8px;padding:7px 12px;font-size:12px;font-weight:600;cursor:pointer;
+  transition:border-color .15s,background .15s,transform .06s;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+ }
+ button:hover{border-color:var(--line2);background:var(--pan3)}
+ button:active{transform:translateY(1px)}
+ button.sm{padding:5px 9px;font-size:11px;border-radius:7px}
+ button.xs{padding:3px 7px;font-size:10.5px;border-radius:6px}
+ button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+ button.primary:hover{background:#2563eb;border-color:#2563eb}
+ button.go{background:var(--ok);border-color:var(--ok);color:#032217;font-weight:700}
+ button.go:hover{background:#0ea572;border-color:#0ea572}
+ button.danger{background:var(--err-bg);border-color:var(--err-bd);color:#fca5a5}
+ button.danger:hover{background:rgba(239,68,68,.22)}
+ button.warn-btn{background:var(--warn-bg);border-color:var(--warn-bd);color:#fcd34d}
+ button:disabled{opacity:.4;cursor:not-allowed;transform:none}
+
+ label{display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:600;color:var(--dim);margin:8px 0 4px}
+ input,select,textarea{
+  width:100%;background:#090b0f;border:1px solid var(--line);color:var(--txt);
+  border-radius:8px;padding:8px 10px;font:12.5px/1.4 inherit;outline:none;transition:border-color .15s;
+ }
+ input:focus,select:focus,textarea:focus{border-color:var(--acc)}
+ input.invalid{border-color:var(--err-bd);background:rgba(239,68,68,.05)}
+ input.valid{border-color:rgba(16,185,129,.35)}
+ textarea{font-family:var(--mono);font-size:12px}
+
+ /* Banners */
+ .banner{border-radius:10px;padding:10px 13px;font-size:12px;margin-bottom:12px;display:none;line-height:1.5}
  .banner.show{display:block}
- .banner.bad{background:#2a1414;border:1px solid #5a2020;color:#ffb4b4}
- .banner.info{background:#101a2a;border:1px solid #22405f;color:#bcd8ff}
- .items{display:grid;grid-template-columns:repeat(auto-fill,minmax(178px,1fr));gap:10px}
- .card{background:#0e0e10;border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
- .card img{width:100%;aspect-ratio:1;object-fit:cover;background:#000;display:block}
- .card .bd{padding:8px 9px;display:flex;flex-direction:column;gap:6px;flex:1}
- .card .t{font-size:11.5px;line-height:1.35;font-weight:600}
- .card .p{font-size:11px;color:var(--dim)}
+ .banner.bad{background:var(--err-bg);border:1px solid var(--err-bd);color:#fecaca}
+ .banner.warn{background:var(--warn-bg);border:1px solid var(--warn-bd);color:#fde68a}
+ .banner.info{background:var(--acc-bg);border:1px solid var(--acc-bd);color:#bfdbfe}
+
+ /* Cards & Layout */
+ section{background:var(--pan);border:1px solid var(--line);border-radius:13px;padding:14px 15px;margin-bottom:12px}
+ .sec-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:11px}
+ .sec-hd h2{margin:0;font-size:11.5px;letter-spacing:.1em;color:var(--sub);font-weight:800;text-transform:uppercase;display:flex;align-items:center;gap:8px}
+ .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+ .dash-grid{display:grid;grid-template-columns:1.3fr 1fr;gap:12px;align-items:start}
+ @media(max-width:960px){.grid-2,.dash-grid{grid-template-columns:1fr}}
+ .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:9px}
+ .muted{color:var(--dim);font-size:11.5px}
+
+ /* Pre-Flight Cockpit */
+ .cockpit{
+  background:linear-gradient(180deg,rgba(21,25,35,.92),rgba(14,17,24,.96));
+  border:1px solid var(--line2);border-radius:14px;padding:14px 15px;margin-bottom:13px;
+  box-shadow:0 12px 30px rgba(0,0,0,.35);
+ }
+ .pf-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+ @media(max-width:1140px){.pf-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+ @media(max-width:740px){.pf-grid{grid-template-columns:1fr}}
+ .pf-card{
+  background:var(--bg2);border:1px solid var(--line);border-radius:11px;padding:11px;
+  display:flex;flex-direction:column;gap:7px;min-height:142px;transition:border-color .15s;
+ }
+ .pf-card.ok{border-color:var(--ok-bd)}
+ .pf-card.warn{border-color:var(--warn-bd)}
+ .pf-card.err{border-color:var(--err-bd)}
+ .pf-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
+ .pf-name{font-size:11.5px;font-weight:700;color:var(--txt)}
+ .pf-st{font:700 10px/1 var(--mono);padding:3px 6px;border-radius:5px;border:1px solid var(--line);color:var(--dim)}
+ .pf-card.ok .pf-st{color:var(--ok);border-color:var(--ok-bd);background:var(--ok-bg)}
+ .pf-card.warn .pf-st{color:var(--warn);border-color:var(--warn-bd);background:var(--warn-bg)}
+ .pf-card.err .pf-st{color:var(--err);border-color:var(--err-bd);background:var(--err-bg)}
+ .pf-val{font-size:12px;font-weight:700;color:var(--txt);line-height:1.35}
+ .pf-sub{font-size:11px;color:var(--dim);line-height:1.4;word-break:break-word}
+ .pf-act{margin-top:auto;display:flex;gap:5px;flex-wrap:wrap;padding-top:4px}
+
+ /* Target Priority Queue */
+ .tgt-list{display:flex;flex-direction:column;gap:6px;margin:8px 0}
+ .tgt-row{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  background:var(--bg2);border:1px solid var(--line);border-radius:9px;padding:7px 9px;
+ }
+ .tgt-rank{font:800 11px/1 var(--mono);color:var(--acc2);min-width:22px}
+ .tgt-info{flex:1;min-width:160px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+ .tgt-kw{font-weight:700;font-size:12px;color:var(--txt)}
+ .tgt-meta{font:600 10.5px/1.2 var(--mono);padding:2px 6px;border-radius:5px;background:var(--pan2);border:1px solid var(--line);color:var(--sub)}
+ .tgt-meta.col{color:#93c5fd;border-color:var(--acc-bd);background:var(--acc-bg)}
+ .tgt-btns{display:flex;gap:4px}
+
+ /* Execution Action Dock */
+ .dock{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+ .dock .full{grid-column:1 / -1;padding:11px 14px;font-size:13px}
+ @media(max-width:540px){.dock{grid-template-columns:1fr}}
+
+ /* Console Log */
+ #log{
+  height:260px;overflow:auto;background:#06080b;border:1px solid var(--line);border-radius:9px;
+  padding:9px 10px;font:11px/1.6 var(--mono);color:#86efac;
+ }
+ #log .e{color:#fca5a5}#log .w{color:#fcd34d}#log .q{color:#7dd3fc}
+
+ /* Catalog & Drop Cards */
+ .items{display:grid;grid-template-columns:repeat(auto-fill,minmax(196px,1fr));gap:10px}
+ .card{background:var(--bg2);border:1px solid var(--line);border-radius:11px;overflow:hidden;display:flex;flex-direction:column;transition:border-color .15s}
+ .card:hover{border-color:var(--line2)}
+ .card img{width:100%;aspect-ratio:1;object-fit:cover;background:#050608;display:block}
+ .card .bd{padding:9px 10px;display:flex;flex-direction:column;gap:7px;flex:1}
+ .card .t{font-size:12px;line-height:1.35;font-weight:700;color:var(--txt)}
+ .card .p{font:600 11px/1.2 var(--mono);color:var(--dim)}
  .chips{display:flex;flex-wrap:wrap;gap:4px}
- .chip{border:1px solid var(--line);border-radius:6px;padding:2px 6px;font-size:10.5px;cursor:pointer;background:#000;color:var(--txt)}
+ .chip{
+  border:1px solid var(--line);border-radius:6px;padding:3px 7px;font-size:10.5px;font-weight:600;
+  cursor:pointer;background:#090b10;color:var(--txt);display:inline-flex;align-items:center;gap:4px;
+ }
  .chip:hover{border-color:var(--acc)}
- .chip.out{color:#5c5c66;border-color:#1c1c20;text-decoration:line-through;cursor:not-allowed}
- .chip.sel{border-color:var(--acc);background:#122340;color:#cfe0ff}
+ .chip.out{color:#525a6b;border-color:#1a1e29;text-decoration:line-through;opacity:.75}
+ .chip.sel{border-color:var(--acc);background:var(--acc-bg);color:#dbeafe}
  .chip.col{font-weight:700}
- .card .ft{display:flex;gap:6px;margin-top:auto}
- .card .ft button{flex:1;padding:6px 4px;font-size:11px}
- .tgt{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}
- .tgt .chip{cursor:default}
- .tgt .chip b{color:var(--acc)}
- .tgt .chip span{cursor:pointer;color:#888;margin-left:4px}
- .vid{font:10px/1.3 ui-monospace,Menlo,monospace;color:#5f5f6a;word-break:break-all}
- #log{height:150px;overflow:auto;background:#000;border:1px solid var(--line);border-radius:8px;padding:8px;font:10.5px/1.55 ui-monospace,Menlo,monospace;color:#9fe6b4}
- #log .e{color:var(--err)}#log .w{color:var(--warn)}#log .q{color:#7cd2ff}
- .muted{color:var(--dim);font-size:11px}
- .stat{display:flex;gap:14px;font-size:11px;color:var(--dim);margin-bottom:8px}
- .stat b{color:var(--txt)}
+ .swatch{width:8px;height:8px;border-radius:50%;border:1px solid rgba(255,255,255,.28);display:inline-block;flex-shrink:0}
+ .card .ft{display:flex;gap:6px;margin-top:auto;padding-top:2px}
+ .card .ft button{flex:1;padding:6px 6px;font-size:11px}
+
+ .stat{display:flex;gap:14px;flex-wrap:wrap;font-size:11.5px;color:var(--dim);margin-bottom:8px}
+ .stat b{color:var(--txt);font-family:var(--mono)}
+ .cat-bar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+ .cat-chip{background:var(--bg2);border:1px solid var(--line);color:var(--sub);border-radius:20px;padding:4px 11px;font-size:11px;font-weight:600;cursor:pointer}
+ .cat-chip.on{background:var(--acc-bg);border-color:var(--acc-bd);color:#fff}
+
+ /* Presets & Input Helpers */
+ .preset-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px}
+ .hint-pill{font:600 10px/1 var(--mono);padding:2px 6px;border-radius:4px;background:var(--pan3);color:var(--dim)}
+ .hint-pill.ok{color:var(--ok);background:var(--ok-bg)}
+ .hint-pill.err{color:var(--err);background:var(--err-bg)}
+ .sep-note{border-radius:9px;padding:8px 10px;font-size:11.5px;margin-bottom:10px;line-height:1.45}
+ .sep-note.us{background:var(--acc-bg);border:1px solid var(--acc-bd);color:#dbeafe}
+ .sep-note.kr{background:var(--ok-bg);border:1px solid var(--ok-bd);color:#d1fae5}
+ .checklist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+ .checklist li{display:flex;align-items:flex-start;gap:8px;font-size:11.5px;color:var(--sub);padding:6px 8px;border-radius:8px;background:var(--bg2);border:1px solid var(--line)}
+ .chk-dot{width:8px;height:8px;border-radius:50%;margin-top:4px;flex-shrink:0;background:var(--dim)}
+ .chk-dot.ok{background:var(--ok)}
+ .chk-dot.warn{background:var(--warn)}
+ .chk-dot.err{background:var(--err)}
+
+ @media(max-width:640px){
+  .topbar-in{padding:8px 12px}
+  .cd-sub{display:none}
+  .wrap{padding:10px 12px 54px}
+ }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <h1>SUPREME COP</h1>
-    <div class="seg">
-      <button id="mKR" class="on">한국</button>
-      <button id="mUS">북미</button>
-    </div>
-    <span class="pill" id="geo">확인 중</span>
-    <div class="sp"></div>
-    <span class="pill" id="pollStat">대기</span>
-    <button id="btnScript">스크립트 받기</button>
-    <button id="btnLock">잠그기</button>
-  </header>
 
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <h1>SUP-COP</h1>
+      <span class="brand-ver" id="helperVerBadge">MISSION</span>
+    </div>
+
+    <div class="cd-box" id="cdBox" title="목요일 11:00 America/New_York (한국 금요일 01:00)">
+      <span class="cd-lbl">NEXT DROP</span>
+      <span class="cd-time" id="cdTime">T---:--:--</span>
+      <span class="cd-sub" id="cdSub">목 11:00 NY · 금 01:00 KST</span>
+    </div>
+
+    <div class="sp"></div>
+
+    <div class="seg" role="group" aria-label="마켓 선택">
+      <button id="mKR" class="on">한국 KR</button>
+      <button id="mUS">북미 US</button>
+    </div>
+
+    <span class="pill" id="geo">확인 중</span>
+    <span class="pill" id="pollStat">대기</span>
+
+    <button id="btnScript" class="sm">스크립트 받기</button>
+    <button id="btnLock" class="sm">잠그기</button>
+  </div>
+</header>
+
+<div class="wrap">
   <div class="banner" id="bnGeo"></div>
 
-  <div class="grid">
-    <section>
-      <h2>배송지 / 연락처</h2>
-      <label>이메일</label><input id="email" type="email" autocomplete="email">
-      <div class="row" style="margin-top:0">
-        <div style="flex:1"><label>성</label><input id="lastName"></div>
-        <div style="flex:1"><label>이름</label><input id="firstName"></div>
+  <nav class="nav-tabs" role="tablist">
+    <button class="nav-tab on" data-tab="overview">실전 대시보드 <span class="tab-badge" id="tbOverview">0/5</span></button>
+    <button class="nav-tab" data-tab="profiles">프로필 · 결제 <span class="tab-badge" id="tbProfile">점검</span></button>
+    <button class="nav-tab" data-tab="catalog">드랍 · 카탈로그 <span class="tab-badge" id="tbCatalog">0</span></button>
+    <button class="nav-tab" data-tab="settings">원격 · 설정 <span class="tab-badge" id="tbSettings">8s→0.9s</span></button>
+  </nav>
+
+  <!-- ================= TAB 1: 실전 대시보드 ================= -->
+  <div class="tab-panel active" id="tab-overview">
+    <div class="cockpit" id="cop-cockpit">
+      <div class="sec-hd" style="margin-bottom:10px">
+        <h2>실전 직전 올인원 사전점검 (PRE-FLIGHT) <span class="pill" id="pfOverall">점검 전</span></h2>
+        <div class="row" style="margin:0">
+          <button id="btnPreflightAll" class="primary sm">전체 사전점검</button>
+        </div>
       </div>
-      <label>국가</label>
-      <select id="country"><option value="KR">대한민국</option><option value="US">미국</option></select>
-      <label>주소</label><input id="address1">
-      <label>상세주소</label><input id="address2">
-      <div class="row" style="margin-top:0">
-        <div style="flex:1"><label>도시</label><input id="city"></div>
-        <div style="flex:1"><label id="lbZone">주/도</label><input id="zone"></div>
+
+      <div class="pf-grid">
+        <div class="pf-card" id="pfGeoCard">
+          <div class="pf-top"><span class="pf-name">1. 네트워크 · 프록시</span><span class="pf-st" id="pfGeoSt">WAIT</span></div>
+          <div class="pf-val" id="pfGeoVal">확인 중…</div>
+          <div class="pf-sub" id="pfGeoSub">/meta.json RTT 측정</div>
+          <div class="pf-act">
+            <button id="btnPfGeo" class="xs">재측정</button>
+          </div>
+        </div>
+
+        <div class="pf-card" id="pfProfCard">
+          <div class="pf-top"><span class="pf-name">2. 배송지 · 결제 캐시</span><span class="pf-st" id="pfProfSt">WAIT</span></div>
+          <div class="pf-val" id="pfProfVal">점검 중…</div>
+          <div class="pf-sub" id="pfProfSub">필수 필드 확인</div>
+          <div class="pf-act">
+            <button class="xs" data-goto="profiles">프로필 편집 →</button>
+          </div>
+        </div>
+
+        <div class="pf-card" id="pfPayCard">
+          <div class="pf-top"><span class="pf-name" id="pfPayTitle">3. PayPal 세션 캐시</span><span class="pf-st" id="pfPaySt">WAIT</span></div>
+          <div class="pf-val" id="pfPayVal">미확인</div>
+          <div class="pf-sub" id="pfPaySub">드랍 전 로그인 유지 확인</div>
+          <div class="pf-act">
+            <button id="btnCheckPP" class="xs primary">PayPal 세션 확인</button>
+            <button id="btnManualPP" class="xs">직접 확인 완료</button>
+          </div>
+        </div>
+
+        <div class="pf-card" id="pfSyncCard">
+          <div class="pf-top"><span class="pf-name">4. 스토어 탭 동기화</span><span class="pf-st" id="pfSyncSt">WAIT</span></div>
+          <div class="pf-val" id="pfSyncVal">미동기화</div>
+          <div class="pf-sub" id="pfSyncSub">스토어 origin localStorage 사전 주입</div>
+          <div class="pf-act">
+            <button id="btnPreSync" class="xs primary">배송지·결제 스토어 캐시 동기화</button>
+          </div>
+        </div>
+
+        <div class="pf-card" id="pfTgtCard">
+          <div class="pf-top"><span class="pf-name">5. 타깃 · 타이밍 준비</span><span class="pf-st" id="pfTgtSt">WAIT</span></div>
+          <div class="pf-val" id="pfTgtVal">0개 타깃</div>
+          <div class="pf-sub" id="pfTgtSub">폴링 8s→0.9s · 담기 0.35s</div>
+          <div class="pf-act">
+            <button class="xs" data-goto="catalog">카탈로그 열기 →</button>
+          </div>
+        </div>
       </div>
-      <label>우편번호</label><input id="postalCode">
-      <label>전화</label><input id="phone">
+    </div>
+
+    <div class="dash-grid">
+      <div>
+        <section>
+          <div class="sec-hd">
+            <h2>타깃 우선순위 큐 <span class="muted" id="tgtCountTxt">(0개)</span></h2>
+            <div class="row" style="margin:0">
+              <button id="btnBoxLogoPreset" class="xs primary">+ Box Logo 빠른 추가</button>
+              <button class="xs" data-goto="catalog">드랍 리스트에서 고르기</button>
+            </div>
+          </div>
+
+          <div class="row" style="margin:0 0 8px">
+            <input id="quickTgtKw" data-no-mijeong="1" placeholder="빠른 추가: 키워드 (예: box|logo 또는 virgil|abloh)" style="flex:2;min-width:170px">
+            <input id="quickTgtSz" data-no-mijeong="1" placeholder="사이즈 (예: L|XL)" style="flex:1;min-width:95px">
+            <button id="btnQuickTgtAdd" class="sm">추가</button>
+          </div>
+
+          <div class="tgt-list" id="tgtChips"></div>
+
+          <label>직접 편집 <span class="muted">형식: 키워드1|키워드2;핸들;사이즈1|사이즈2</span></label>
+          <textarea id="targets" rows="3" placeholder="예: box|logo;;L|XL"></textarea>
+        </section>
+
+        <section>
+          <div class="sec-hd">
+            <h2>실행 컨트롤 (EXECUTION DOCK)</h2>
+            <span class="muted" id="timingSummaryBadge">폴링 8s→0.9s · 담기/큐 0.35s · 최소체류 2.2s</span>
+          </div>
+          <div class="dock">
+            <button id="btnArm" class="go full">ARM · 스토어 탭으로 자동 감시 시작</button>
+            <button id="btnWatch">패널만 감시</button>
+            <button id="btnStop" class="danger">정지</button>
+            <button id="btnStandby">상주 대기 탭 열기</button>
+            <button id="btnRemoteArm">휴대폰에서 ARM</button>
+            <button id="btnRemoteStop" class="sm">휴대폰에서 정지</button>
+            <button class="sm" data-goto="settings">타이밍 · 토큰 설정 →</button>
+          </div>
+          <p class="muted" style="margin:10px 0 0;line-height:1.5">
+            권장 흐름: <b>전체 사전점검</b> → <b>PayPal 세션 확인</b> → <b>스토어 캐시 동기화</b> → <b>T-5~7분(금 00:53~00:55 KST) ARM</b>.
+            hCaptcha 체크포인트 등장 시 2~3초 숨고르고 천천히 푸세요.
+          </p>
+        </section>
+      </div>
+
+      <div>
+        <section>
+          <div class="sec-hd">
+            <h2>실시간 콘솔 로그</h2>
+            <div class="row" style="margin:0">
+              <button id="btnCopyLog" class="xs">복사</button>
+              <button id="btnClearLog" class="xs">지우기</button>
+            </div>
+          </div>
+          <div id="log"></div>
+        </section>
+
+        <section>
+          <div class="sec-hd">
+            <h2>목요일 US 드랍 실전 체크리스트</h2>
+          </div>
+          <ul class="checklist" id="dropChecklist"></ul>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= TAB 2: 프로필 · 결제 ================= -->
+  <div class="tab-panel" id="tab-profiles">
+    <div class="preset-bar">
+      <strong style="font-size:12px">프로필 슬롯</strong>
+      <select id="presetSelect" style="width:auto;min-width:150px"></select>
+      <button id="btnPresetSave" class="sm primary">새 슬롯 저장</button>
+      <button id="btnPresetUpdate" class="sm">현재 슬롯 덮어쓰기</button>
+      <button id="btnPresetDel" class="sm danger">삭제</button>
+      <div class="sp"></div>
+      <button id="btnExportJson" class="sm">JSON 백업 내보내기</button>
+      <button id="btnImportJson" class="sm">JSON 가져오기</button>
+      <input type="file" id="importJsonFile" data-no-mijeong="1" accept=".json,application/json" style="display:none">
+    </div>
+
+    <div class="banner warn show" style="margin-bottom:12px">
+      ⚠ 백업 JSON에는 주소·연락처·카드정보가 평문으로 포함됩니다. 로컬 보관만 하고 <b>절대 git에 커밋하거나 외부에 공유하지 마세요.</b>
+    </div>
+
+    <div class="grid-2">
+      <section>
+        <div class="sec-hd">
+          <h2>배송지 / 연락처 <span class="hint-pill" id="profBadge">확인 중</span></h2>
+        </div>
+        <label>이메일 <span class="hint-pill" id="hEmail">필수</span></label>
+        <input id="email" type="email" autocomplete="email" placeholder="example@domain.com">
+
+        <div class="row" style="margin-top:0">
+          <div style="flex:1"><label>성 (Last Name)</label><input id="lastName"></div>
+          <div style="flex:1"><label>이름 (First Name)</label><input id="firstName"></div>
+        </div>
+
+        <label>국가</label>
+        <select id="country"><option value="KR">대한민국</option><option value="US">미국</option></select>
+
+        <label>주소 (Street Address)</label>
+        <input id="address1" placeholder="도로명 / US Street">
+
+        <label>상세주소 (Apt / Suite / 배대지 사서함)</label>
+        <input id="address2" placeholder="동·호수 또는 사서함 번호">
+
+        <div class="row" style="margin-top:0">
+          <div style="flex:1"><label>도시 (City)</label><input id="city"></div>
+          <div style="flex:1"><label id="lbZone">주/도 <span class="hint-pill" id="hZone">코드</span></label><input id="zone" placeholder="KR-11"></div>
+        </div>
+
+        <div class="row" style="margin-top:0">
+          <div style="flex:1"><label>우편번호 (ZIP / Postal) <span class="hint-pill" id="hZip">5자리</span></label><input id="postalCode"></div>
+          <div style="flex:1"><label>전화 (Phone)</label><input id="phone"></div>
+        </div>
+      </section>
+
+      <section>
+        <div class="sec-hd">
+          <h2>결제 수단 <span class="hint-pill" id="payBadge">확인 중</span></h2>
+        </div>
+
+        <div class="sep-note us" id="payMarketNote">
+          미국(US) 드랍은 <b>PayPal 세션 원터치</b>가 가장 빠릅니다. 아래 카드 정보는 PayPal 실패 시 폴백용(선택)입니다.
+        </div>
+
+        <label>
+          <span>카드번호 <span class="hint-pill" id="cardMaskPreview">미입력</span></span>
+          <button type="button" id="btnCardReveal" class="xs">보기</button>
+        </label>
+        <input id="cardNumber" type="password" inputmode="numeric" autocomplete="cc-number" placeholder="•••• •••• •••• ••••">
+
+        <div class="row" style="margin-top:0">
+          <div style="flex:1"><label>만료 MM/YY</label><input id="cardExp" autocomplete="cc-exp" placeholder="MM/YY"></div>
+          <div style="flex:1"><label>CVV</label><input id="cardCvv" inputmode="numeric" placeholder="3~4자리"></div>
+        </div>
+
+        <label>카드 명의 (Name on Card)</label>
+        <input id="cardName">
+
+        <div id="krOnly">
+          <label>생년월일 (YYYY-MM-DD)</label>
+          <input id="dob" placeholder="1990-01-01">
+          <div class="row" style="margin-top:0">
+            <div style="flex:1"><label>PIN 앞2자리</label><input id="pin2" inputmode="numeric" maxlength="2"></div>
+            <div style="flex:2"><label>통관고유부호 <span class="hint-pill" id="hCustoms">P+12자리</span></label><input id="customsCode" placeholder="P000000000000"></div>
+          </div>
+        </div>
+
+        <div class="row" style="margin-top:12px">
+          <button id="btnSave" class="primary">정보 저장</button>
+          <button id="btnFill" class="danger">결제정보 지우기</button>
+          <button id="btnSyncFromProfile" class="sm">스토어 캐시 동기화</button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- ================= TAB 3: 드랍 · 카탈로그 ================= -->
+  <div class="tab-panel" id="tab-catalog">
+    <section id="secMCP" style="display:none">
+      <div class="sec-hd">
+        <h2>북미 · Variant 직접 MCP 체크아웃</h2>
+        <span class="muted">미국 IP 미연결 시에도 variant id 로 카트→체크아웃 우회 가능</span>
+      </div>
+      <div class="row" style="margin:0">
+        <input id="manualVar" placeholder="variant id (예: 42713357091087)" style="flex:1">
+        <button id="btnMCP" class="go">MCP 체크아웃</button>
+      </div>
+    </section>
+
+    <section id="secDrop">
+      <div class="sec-hd">
+        <h2 id="dropTitle">드랍 리스트 <span class="muted" id="dropMeta"></span></h2>
+        <div class="row" style="margin:0">
+          <button id="btnDropDirect" class="sm">목록 직접 갱신</button>
+        </div>
+      </div>
+      <p class="muted" id="dropNote" style="margin:0 0 10px"></p>
+      <div class="row" style="margin:0 0 12px">
+        <input id="dropSize" placeholder="기본 사이즈 (예: L 또는 L|XL, 비우면 아무거나)" style="flex:1;min-width:180px">
+        <button id="btnDropAll" class="primary">선택한 것 전부 타깃 추가</button>
+        <button id="btnSelClear">선택 해제</button>
+      </div>
+      <div class="items" id="dropItems"><span class="muted">불러오는 중…</span></div>
     </section>
 
     <section>
-      <h2>결제</h2>
-      <label>카드번호</label><input id="cardNumber" inputmode="numeric" autocomplete="cc-number">
-      <div class="row" style="margin-top:0">
-        <div style="flex:1"><label>만료 MM/YY</label><input id="cardExp" autocomplete="cc-exp"></div>
-        <div style="flex:1"><label>CVV</label><input id="cardCvv" inputmode="numeric"></div>
-      </div>
-      <label>카드 명의</label><input id="cardName">
-      <div id="krOnly">
-        <label>생년월일 (YYYY-MM-DD)</label><input id="dob">
-        <div class="row" style="margin-top:0">
-          <div style="flex:1"><label>PIN 앞2자리</label><input id="pin2" inputmode="numeric" maxlength="2"></div>
-          <div style="flex:2"><label>통관고유부호</label><input id="customsCode"></div>
+      <div class="sec-hd">
+        <h2>실시간 스토어 카탈로그</h2>
+        <div class="row" style="margin:0">
+          <button id="btnRefresh" class="sm">새로고침</button>
+          <button id="btnAuto" class="sm">자동 새로고침 OFF</button>
         </div>
       </div>
-      <div class="row">
-        <button id="btnSave" class="primary">정보 저장</button>
-        <button id="btnFill">결제정보 지우기</button>
+      <div class="stat" id="stat"></div>
+      <div class="cat-bar" id="catFilters">
+        <button class="cat-chip on" data-cat="all">전체</button>
+        <button class="cat-chip" data-cat="instock">재고 있음</button>
+        <button class="cat-chip" data-cat="hoodie">후드/스웻</button>
+        <button class="cat-chip" data-cat="tee">티셔츠/탑</button>
+        <button class="cat-chip" data-cat="jacket">자켓/아우터</button>
+        <button class="cat-chip" data-cat="hat">모자/비니</button>
+        <button class="cat-chip" data-cat="acc">잡화/악세</button>
       </div>
+      <div class="row" style="margin:0 0 12px">
+        <input id="filter" placeholder="필터 (상품명, 색상 — 예: Box Logo, Black)" style="flex:1;min-width:160px">
+      </div>
+      <div class="items" id="items"><span class="muted">불러오는 중…</span></div>
     </section>
   </div>
 
-  <section id="secDrop">
-    <h2 id="dropTitle">드랍 리스트 <span class="muted" id="dropMeta"></span></h2>
-    <p class="muted" id="dropNote" style="margin:0 0 8px"></p>
-    <div class="row" style="margin:0 0 10px">
-      <input id="dropSize" placeholder="기본 사이즈 (예: L, 비우면 아무거나)" style="flex:1">
-      <button id="btnDropAll" class="primary">선택한 것 전부 타깃 추가</button>
-      <button id="btnSelClear">선택 해제</button>
-    </div>
-    <div class="items" id="dropItems"><span class="muted">불러오는 중…</span></div>
-  </section>
+  <!-- ================= TAB 4: 원격 · 설정 ================= -->
+  <div class="tab-panel" id="tab-settings">
+    <div class="grid-2">
+      <section>
+        <div class="sec-hd">
+          <h2>드랍 타이밍 &amp; 안티봇 방어 파라미터</h2>
+          <button id="btnResetTiming" class="xs">권장 기본값 복원</button>
+        </div>
+        <div class="row" style="margin-top:0">
+          <div style="flex:1"><label>담기 전 지연 (ms)</label><input id="atcDelay" type="number" value="350"></div>
+          <div style="flex:1"><label>체크아웃 전 지연 (ms)</label><input id="chkDelay" type="number" value="350"></div>
+          <div style="flex:1"><label>제출 최소 체류 (ms)</label><input id="minSubmit" type="number" value="2200"></div>
+        </div>
+        <div class="row">
+          <div style="flex:1"><label>드랍 전 폴링 (ms)</label><input id="rampStart" type="number" value="8000"></div>
+          <div style="flex:1"><label>드랍 시 폴링 (ms)</label><input id="pollFast" type="number" value="900"></div>
+          <div style="flex:1"><label>지터 (%)</label><input id="jitter" type="number" value="25"></div>
+        </div>
+        <p class="muted" style="margin:10px 0 0;line-height:1.55">
+          실측 빅드랍 기준(AMNotify·SupremeCommunity FW23~FW26): <b>T-5~7분 시작 → 드랍 전 폴링 8초(429 방지) → T-15초에 0.9초(RTT 포함 ~1.3초)</b>,
+          감지 즉시 담기·큐 진입(350ms), 결제 제출은 <b>최소 2.2초 체류</b> 후 실행합니다. hCaptcha 체크포인트는 2~3초 숨고르고 천천히 푸세요.
+        </p>
+      </section>
 
-  <section id="secWin">
-    <h2>윈도우 상주 세팅 (인수인계용)</h2>
-    <p class="muted" style="margin:0 0 8px">이 PC에서 24시간 돌리기 위한 체크리스트. 순서대로 하면 된다.</p>
-    <ol class="muted" style="margin:0 0 8px;padding-left:18px;line-height:1.7">
-      <li>Chrome 설치 → Tampermonkey 설치 → <code>chrome://extensions</code> 에서 Tampermonkey <b>“Allow User Scripts”</b> 켜기 (안 켜면 스크립트가 안 돎)</li>
-      <li>이 페이지에서 <b>스크립트 받기</b> → Tampermonkey 대시보드 → 새 스크립트에 전체 붙여넣기 → 저장 → <code>@match</code> 4줄 확인</li>
-      <li>크롬 바탕화면 바로가기 → 속성 → 대상 끝에 아래 플래그 추가<br>
-        <code>--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows</code><br>
-        (백그라운드 탭 타이머가 1분으로 줄면 드랍 타이밍이 깨진다)</li>
-      <li>전원 옵션: 절전·화면 끄기 모두 <b>사용 안 함</b>, 자동 로그인 켜기, 크롬 종료 방지</li>
-      <li>이 페이지에서 배송지/카드 저장 → 휴대폰 트리거 토큰 저장 → <b>감시 시작(스크립트)</b>로 스토어 탭 생성</li>
-      <li>스토어 탭은 <b>앞에 두고</b> 다른 창을 최소화. 크롬 최소화는 타이머에 영향 없지만 탭이 숨으면 안 됨</li>
-    </ol>
-    <p class="muted" style="margin:0">드랍은 <b>목요일 11:00 뉴욕(한국 금요일 01:00)</b>. ARM은 T-5~7분(한국 00:53~00:55)에. 3DS·앱 승인은 폰으로 본인이 처리.</p>
-  </section>
+      <section>
+        <div class="sec-hd">
+          <h2>휴대폰 원격 트리거 (GitHub state.json)</h2>
+          <span class="hint-pill" id="ghTokenBadge">미설정</span>
+        </div>
+        <label>GitHub Fine-grained PAT (repo contents 쓰기 권한)</label>
+        <div class="row" style="margin:0 0 10px">
+          <input id="ghToken" type="password" placeholder="github_pat_..." style="flex:1">
+          <button id="btnSaveToken" class="primary">저장</button>
+        </div>
+        <div class="row">
+          <button id="btnStandby2" class="sm">상주 대기 탭 열기</button>
+          <button id="btnRemoteArm2" class="sm go">휴대폰에서 ARM</button>
+          <button id="btnRemoteStop2" class="sm danger">휴대폰에서 정지</button>
+        </div>
+        <p class="muted" style="margin:10px 0 0">
+          토큰은 브라우저 <code>localStorage["cop.ghToken"]</code> 에만 저장됩니다. PC에서 상주 대기 탭을 열어두고, 외부에서 휴대폰으로 ARM/STOP 트리거를 보낼 수 있습니다.
+        </p>
+      </section>
+    </div>
 
-  <section>
-    <h2>드랍 목록</h2>
-    <div class="stat" id="stat"></div>
-    <div class="row" style="margin:0 0 10px">
-      <input id="filter" placeholder="필터 (상품명)" style="flex:1;min-width:140px">
-      <button id="btnRefresh">새로고침</button>
-      <button id="btnDropDirect">목록 직접 갱신</button>
-      <button id="btnAuto">자동 새로고침 OFF</button>
-    </div>
-    <div class="items" id="items"><span class="muted">불러오는 중…</span></div>
-  </section>
-
-  <section id="secMCP" style="display:none">
-    <h2>북미 · variant 직접 체크아웃</h2>
-    <p class="muted" style="margin:0 0 8px">미국 IP가 아니면 목록이 안 뜹니다. variant 번호를 붙여넣으면 MCP로 카트를 만들어 체크아웃까지 넘깁니다.</p>
-    <div class="row" style="margin:0">
-      <input id="manualVar" placeholder="variant id (예: 42713357091087)" style="flex:1">
-      <button id="btnMCP" class="go">MCP 체크아웃</button>
-    </div>
-  </section>
-
-  <section>
-    <h2>감시 / 자동 구매</h2>
-    <label>타깃 — 카드에서 색/사이즈를 골라 추가하면 아래에 쌓인다. 직접 고쳐도 된다.</label>
-    <div class="tgt" id="tgtChips"></div>
-    <div class="muted" style="font-size:11px;margin:0 0 4px">줄 형식: <code>키워드1|키워드2;핸들;사이즈1|사이즈2</code> — 핸들이 있으면 그 색만, 사이즈 비우면 아무 사이즈.</div>
-    <textarea id="targets" rows="3" style="width:100%;background:#000;border:1px solid var(--line);color:var(--txt);border-radius:7px;padding:7px 9px;font:12px/1.5 ui-monospace,Menlo,monospace"></textarea>
-    <div class="row">
-      <div style="flex:1"><label>담기 전 지연 (ms)</label><input id="atcDelay" type="number" value="350"></div>
-      <div style="flex:1"><label>체크아웃 전 지연 (ms)</label><input id="chkDelay" type="number" value="350"></div>
-      <div style="flex:1"><label>제출 최소 체류 (ms)</label><input id="minSubmit" type="number" value="2200"></div>
-    </div>
-    <div class="row">
-      <div style="flex:1"><label>드랍 전 폴링 (ms)</label><input id="rampStart" type="number" value="8000"></div>
-      <div style="flex:1"><label>드랍 시 폴링 (ms)</label><input id="pollFast" type="number" value="900"></div>
-      <div style="flex:1"><label>지터 (%)</label><input id="jitter" type="number" value="25"></div>
-    </div>
-    <div class="row">
-      <button id="btnArm" class="go">감시 시작 (스크립트)</button>
-      <button id="btnWatch">패널만 감시</button>
-      <button id="btnStop">정지</button>
-    </div>
-    <label>휴대폰 트리거 (repo contents 쓰기 권한 토큰)</label>
-    <div class="row" style="margin:0 0 6px">
-      <input id="ghToken" type="password" placeholder="github_pat_..." style="flex:1">
-      <button id="btnSaveToken">저장</button>
-    </div>
-    <div class="row">
-      <button id="btnRemoteArm" class="go">휴대폰에서 ARM</button>
-      <button id="btnStandby">상주 대기 탭 열기</button>
-      <button id="btnRemoteStop">휴대폰에서 정지</button>
-    </div>
-    <p class="muted" style="margin:9px 0 0">실측 빅드랍 기준(AMNotify·SupremeCommunity FW23~FW26): <b>T-5~7분 시작 → 드랍 전 폴링 8초(429 방지) → T-15초에 0.9초(RTT 포함 ~1.3초)</b>, 감지 즉시 담기·큐 진입(350ms), 결제 제출은 <b>최소 2.2초 체류</b> 후 실행합니다. hCaptcha 체크포인트는 너무 빨리 누르면 루프가 돌므로 2~3초 숨고르고 천천히 푸세요.<br><br>스크립트 없이도 여기서 감시하고 목표가 뜨면 결제창까지 링크로 넘길 수 있습니다. 스크립트를 쓰면 카트담기·입력·제출까지 자동입니다.</p>
-  </section>
-
-  <section>
-    <h2>로그</h2>
-    <div id="log"></div>
-  </section>
+    <section id="secWin">
+      <div class="sec-hd">
+        <h2>윈도우 상주 세팅 (인수인계용)</h2>
+      </div>
+      <p class="muted" style="margin:0 0 8px">이 PC에서 24시간 돌리기 위한 체크리스트. 순서대로 하면 된다.</p>
+      <ol class="muted" style="margin:0 0 8px;padding-left:18px;line-height:1.75">
+        <li>Chrome 설치 → Tampermonkey 설치 → <code>chrome://extensions</code> 에서 Tampermonkey <b>“Allow User Scripts”</b> 켜기 (안 켜면 스크립트가 안 돎)</li>
+        <li>이 페이지에서 <b>스크립트 받기</b> → Tampermonkey 대시보드 → 새 스크립트에 전체 붙여넣기 → 저장 → <code>@match</code> 확인</li>
+        <li>크롬 바탕화면 바로가기 → 속성 → 대상 끝에 아래 플래그 추가<br>
+          <code>--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows</code><br>
+          (백그라운드 탭 타이머가 1분으로 줄면 드랍 타이밍이 깨진다)</li>
+        <li>전원 옵션: 절전·화면 끄기 모두 <b>사용 안 함</b>, 자동 로그인 켜기, 크롬 종료 방지</li>
+        <li>이 페이지에서 배송지/카드 저장 → 휴대폰 트리거 토큰 저장 → <b>감시 시작(스크립트)</b>로 스토어 탭 생성</li>
+        <li>스토어 탭은 <b>앞에 두고</b> 다른 창을 최소화. 크롬 최소화는 타이머에 영향 없지만 탭이 숨으면 안 됨</li>
+      </ol>
+      <p class="muted" style="margin:0">드랍은 <b>목요일 11:00 뉴욕(한국 금요일 01:00)</b>. ARM은 T-5~7분(한국 00:53~00:55)에. 3DS·앱 승인은 폰으로 본인이 처리.</p>
+    </section>
+  </div>
 </div>
 
 <script>
@@ -218,7 +645,7 @@ const DEF_DELAY = { v: 2, atc: 350, chk: 350, jit: 25, pollSlow: 8000, pollFast:
 const S = {
   market: "KR", cfg: load(), items: [], auto: null, watch: null,
   queue: 0, busy: false, geoUS: false, known: new Set(), pick: {}, booted: false,
-  watchGen: 0, listGen: 0,
+  watchGen: 0, listGen: 0, catFilter: "all", geoRtt: null, geoChecked: false, geoErr: "",
 };
 
 /* panel-load */
@@ -229,24 +656,54 @@ function load(){
     // 구버전(v1) 기본값 2500/2500 은 모니터 딜레이를 담기/체크아웃 대기로 오적용한 값이므로 1회만 마이그레이션
     if ((j.delay?.v || 0) < 2 && d.atc === 2500 && d.chk === 2500) { d.atc = DEF_DELAY.atc; d.chk = DEF_DELAY.chk; }
     d.v = 2;
-    return Object.assign({ m:{KR:{},US:{}}, p:{KR:{},US:{}}, targets:{KR:"",US:""} }, j, { delay: d });
-  } catch { return { m:{KR:{},US:{}}, p:{KR:{},US:{}}, targets:{KR:"",US:""}, delay: Object.assign({}, DEF_DELAY) }; }
+    return Object.assign({ m:{KR:{},US:{}}, p:{KR:{},US:{}}, targets:{KR:"",US:""}, presets:{KR:{},US:{}}, activePreset:{KR:"",US:""} }, j, { delay: d });
+  } catch { return { m:{KR:{},US:{}}, p:{KR:{},US:{}}, targets:{KR:"",US:""}, presets:{KR:{},US:{}}, activePreset:{KR:"",US:""}, delay: Object.assign({}, DEF_DELAY) }; }
 }
 function save(){ try { localStorage.setItem(LS, JSON.stringify(S.cfg)); } catch {} }
+
+function safeUrl(u){
+  const s = String(u || "").trim();
+  if (s.startsWith("//")) return "https:" + s;
+  return /^https?:\/\//i.test(s) ? s : "";
+}
 
 function log(msg, cls){
   const d = document.createElement("div");
   d.textContent = "[" + new Date().toLocaleTimeString("ko-KR") + "] " + msg;
   if (cls) d.className = cls;
   const box = document.getElementById("log");
+  if (!box) return;
   box.appendChild(d); box.scrollTop = box.scrollHeight;
   while (box.children.length > 300) box.removeChild(box.firstChild);
 }
 const sleep = (ms) => new Promise(r=>setTimeout(r,ms));
 const jit = (ms) => Math.round(ms * (1 + (Math.random()*2-1) * ((+S.cfg.delay.jit||0)/100)));
-function setPill(el, text, cls){ el.textContent = text; el.className = "pill " + (cls||""); }
+function setPill(el, text, cls){ if (!el) return; el.textContent = text; el.className = "pill " + (cls||""); }
 
 const F = ["email","firstName","lastName","country","address1","address2","city","zone","postalCode","phone","cardNumber","cardExp","cardCvv","cardName","dob","pin2","customsCode"];
+
+const US_STATES = new Set([
+  "AL","AK","AZ","AR","CA","CO","CT","DE","FL","GA","HI","ID","IL","IN","IA","KS","KY","LA","ME","MD",
+  "MA","MI","MN","MS","MO","MT","NE","NV","NH","NJ","NM","NY","NC","ND","OH","OK","OR","PA","RI","SC",
+  "SD","TN","TX","UT","VT","VA","WA","WV","WI","WY","DC",
+  "ALABAMA","ALASKA","ARIZONA","ARKANSAS","CALIFORNIA","COLORADO","CONNECTICUT","DELAWARE","FLORIDA",
+  "GEORGIA","HAWAII","IDAHO","ILLINOIS","INDIANA","IOWA","KANSAS","KENTUCKY","LOUISIANA","MAINE",
+  "MARYLAND","MASSACHUSETTS","MICHIGAN","MINNESOTA","MISSISSIPPI","MISSOURI","MONTANA","NEBRASKA",
+  "NEVADA","NEW HAMPSHIRE","NEW JERSEY","NEW MEXICO","NEW YORK","NORTH CAROLINA","NORTH DAKOTA",
+  "OHIO","OKLAHOMA","OREGON","PENNSYLVANIA","RHODE ISLAND","SOUTH CAROLINA","SOUTH DAKOTA",
+  "TENNESSEE","TEXAS","UTAH","VERMONT","VIRGINIA","WASHINGTON","WEST VIRGINIA","WISCONSIN",
+  "WYOMING","DISTRICT OF COLUMBIA"
+]);
+
+function updateCardMask(){
+  const raw = (document.getElementById("cardNumber").value || "").replace(/\s+/g, "");
+  const pv = document.getElementById("cardMaskPreview");
+  if (!pv) return;
+  if (!raw) { pv.textContent = "미입력"; pv.className = "hint-pill"; return; }
+  const last4 = raw.slice(-4);
+  pv.textContent = "•••• " + last4 + " (" + raw.length + "자리)";
+  pv.className = raw.length >= 13 ? "hint-pill ok" : "hint-pill err";
+}
 
 function loadForm(){
   const m = S.cfg.m[S.market] || {}, p = S.cfg.p[S.market] || {};
@@ -264,8 +721,21 @@ function loadForm(){
   document.getElementById("jitter").value = S.cfg.delay.jit;
   document.getElementById("krOnly").style.display = S.market === "KR" ? "" : "none";
   document.getElementById("secMCP").style.display = S.market === "US" ? "" : "none";
+
+  const note = document.getElementById("payMarketNote");
+  if (note) {
+    note.className = "sep-note " + (S.market === "US" ? "us" : "kr");
+    note.textContent = S.market === "US"
+      ? "미국(US) 드랍은 PayPal 세션 원터치가 가장 빠릅니다. 아래 카드 정보는 PayPal 실패 시 폴백용(선택)입니다."
+      : "한국(KR) 스토어 결제용 카드 및 통관고유부호 정보입니다. 결제 시 3DS/앱카드 승인은 폰으로 처리합니다.";
+  }
+
+  updateCardMask();
+  renderPresets();
   renderTgtChips();
+  renderPreflight();
 }
+
 function readForm(){
   S.cfg.m[S.market] = {};
   S.cfg.p[S.market] = {};
@@ -281,19 +751,529 @@ function readForm(){
   S.cfg.delay.pollSlow = readNumInput("rampStart", DEF_DELAY.pollSlow);
   S.cfg.delay.pollFast = readNumInput("pollFast", DEF_DELAY.pollFast);
   S.cfg.delay.jit = readNumInput("jitter", DEF_DELAY.jit);
+  S.cfg.updatedAt = Date.now();
   save();
+  updateCardMask();
+  renderPreflight();
 }
+
 function profilePayload(){
-  const m = S.cfg.m[S.market];
+  const m = S.cfg.m[S.market] || {};
   return { email:m.email, firstName:m.firstName, lastName:m.lastName, postalCode:m.postalCode,
            zone:m.zone, city:m.city, address1:m.address1, address2:m.address2||"", phone:m.phone };
 }
 function paymentPayload(){
-  const p = S.cfg.p[S.market];
+  const p = S.cfg.p[S.market] || {};
   return { number:(p.cardNumber||"").replace(/\s/g,""), exp:p.cardExp||"", cvv:p.cardCvv||"",
            nameOnCard:p.cardName||"", dob:p.dob||"", pin2:p.pin2||"", customsCode:p.customsCode||"" };
 }
 
+/* ---------------- Tab Navigation ---------------- */
+function switchTab(name){
+  document.querySelectorAll(".nav-tab").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
+  document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === "tab-" + name));
+}
+document.querySelectorAll(".nav-tab").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+document.querySelectorAll("[data-goto]").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.goto)));
+
+/* ---------------- Presets & JSON Backup ---------------- */
+function ensurePresets(){
+  if (!S.cfg.presets || typeof S.cfg.presets !== "object") S.cfg.presets = { KR:{}, US:{} };
+  if (!S.cfg.presets.KR) S.cfg.presets.KR = {};
+  if (!S.cfg.presets.US) S.cfg.presets.US = {};
+  if (!S.cfg.activePreset || typeof S.cfg.activePreset !== "object") S.cfg.activePreset = { KR:"", US:"" };
+}
+function renderPresets(){
+  ensurePresets();
+  const sel = document.getElementById("presetSelect");
+  if (!sel) return;
+  const map = S.cfg.presets[S.market] || {};
+  const names = Object.keys(map);
+  sel.textContent = "";
+  const opt0 = document.createElement("option");
+  opt0.value = "";
+  opt0.textContent = names.length ? "슬롯 선택 (" + names.length + "개)" : "저장된 슬롯 없음";
+  sel.appendChild(opt0);
+  for (const name of names){
+    const o = document.createElement("option");
+    o.value = name;
+    o.textContent = name;
+    if (S.cfg.activePreset[S.market] === name) o.selected = true;
+    sel.appendChild(o);
+  }
+}
+function applyPreset(name){
+  ensurePresets();
+  const slot = S.cfg.presets[S.market][name];
+  if (!slot) return;
+  S.cfg.m[S.market] = Object.assign({}, slot.m || {});
+  S.cfg.p[S.market] = Object.assign({}, slot.p || {});
+  S.cfg.activePreset[S.market] = name;
+  S.cfg.updatedAt = Date.now();
+  save();
+  loadForm();
+  log("프로필 슬롯 불러옴: " + name + " (" + S.market + ")");
+}
+document.getElementById("presetSelect").addEventListener("change", (e) => {
+  if (e.target.value) applyPreset(e.target.value);
+});
+document.getElementById("btnPresetSave").onclick = () => {
+  readForm();
+  ensurePresets();
+  const defName = S.market === "US" ? "배대지 DE" : "기본";
+  const name = (prompt("저장할 슬롯 이름:", S.cfg.activePreset[S.market] || defName) || "").trim();
+  if (!name) return;
+  S.cfg.presets[S.market][name] = {
+    m: Object.assign({}, S.cfg.m[S.market]),
+    p: Object.assign({}, S.cfg.p[S.market]),
+    updatedAt: Date.now(),
+  };
+  S.cfg.activePreset[S.market] = name;
+  save();
+  renderPresets();
+  log("프로필 슬롯 저장: " + name);
+};
+document.getElementById("btnPresetUpdate").onclick = () => {
+  ensurePresets();
+  const cur = document.getElementById("presetSelect").value || S.cfg.activePreset[S.market];
+  if (!cur) { document.getElementById("btnPresetSave").click(); return; }
+  readForm();
+  S.cfg.presets[S.market][cur] = {
+    m: Object.assign({}, S.cfg.m[S.market]),
+    p: Object.assign({}, S.cfg.p[S.market]),
+    updatedAt: Date.now(),
+  };
+  save();
+  renderPresets();
+  log("프로필 슬롯 업데이트: " + cur);
+};
+document.getElementById("btnPresetDel").onclick = () => {
+  ensurePresets();
+  const cur = document.getElementById("presetSelect").value;
+  if (!cur || !S.cfg.presets[S.market][cur]) { log("삭제할 슬롯을 선택하세요", "w"); return; }
+  delete S.cfg.presets[S.market][cur];
+  if (S.cfg.activePreset[S.market] === cur) S.cfg.activePreset[S.market] = "";
+  save();
+  renderPresets();
+  log("프로필 슬롯 삭제: " + cur);
+};
+
+document.getElementById("btnExportJson").onclick = () => {
+  readForm();
+  const payload = { version: 2, exportedAt: new Date().toISOString(), cfg: S.cfg };
+  const d = new Date().toISOString().slice(0,10).replace(/-/g,"");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
+  a.download = "sup-cop-backup-" + d + ".json";
+  a.click();
+  log("설정 JSON 내보내기 완료 (git 커밋 금지)", "w");
+};
+document.getElementById("btnImportJson").onclick = () => document.getElementById("importJsonFile").click();
+document.getElementById("importJsonFile").addEventListener("change", async (e) => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  try {
+    const raw = JSON.parse(await f.text());
+    const c = raw && raw.cfg ? raw.cfg : raw;
+    if (!c || typeof c !== "object" || (!c.m && !c.p && !c.targets)) throw new Error("올바른 SUP-COP 백업 JSON이 아닙니다");
+    if (c.m) S.cfg.m = Object.assign({ KR:{}, US:{} }, c.m);
+    if (c.p) S.cfg.p = Object.assign({ KR:{}, US:{} }, c.p);
+    if (c.targets) S.cfg.targets = Object.assign({ KR:"", US:"" }, c.targets);
+    if (c.presets) S.cfg.presets = Object.assign({ KR:{}, US:{} }, c.presets);
+    if (c.activePreset) S.cfg.activePreset = Object.assign({ KR:"", US:"" }, c.activePreset);
+    if (c.delay) S.cfg.delay = Object.assign({}, DEF_DELAY, c.delay, { v: 2 });
+    S.cfg.updatedAt = Date.now();
+    save();
+    loadForm();
+    log("설정 JSON 가져오기 완료", "q");
+  } catch (err) {
+    log("JSON 가져오기 실패: " + err.message, "e");
+  }
+});
+
+document.getElementById("btnCardReveal").onclick = () => {
+  const el = document.getElementById("cardNumber");
+  const show = el.type === "password";
+  el.type = show ? "text" : "password";
+  document.getElementById("btnCardReveal").textContent = show ? "숨김" : "보기";
+};
+
+/* ---------------- Validation & Pre-Flight Cockpit ---------------- */
+const FLD_LBL = {
+  email:"이메일", firstName:"이름", lastName:"성", address1:"주소",
+  city:"도시", zone:"주/도", postalCode:"우편번호", phone:"전화번호",
+  cardNumber:"카드번호", cardExp:"만료일", cardCvv:"CVV", cardName:"카드 명의", dob:"생년월일", pin2:"PIN 앞2자리"
+};
+
+function validateProfile(){
+  const mk = S.market;
+  const g = (id) => (document.getElementById(id)?.value || "").trim();
+  const missing = [], invalid = [], notes = [];
+  const req = ["email","firstName","lastName","address1","city","zone","postalCode","phone"];
+  for (const k of req){
+    if (!g(k)) missing.push(FLD_LBL[k]);
+  }
+  const email = g("email");
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) invalid.push("이메일 형식");
+
+  const zone = g("zone");
+  if (zone) {
+    if (mk === "US" && !US_STATES.has(zone.toUpperCase())) invalid.push("US 주 코드(예: DE, NY)");
+    if (mk === "KR" && !/^KR-\d{2}$/i.test(zone)) notes.push("KR-11 형태 권장");
+  }
+
+  const zip = g("postalCode");
+  if (zip) {
+    if (mk === "US" && !/^\d{5}(?:-\d{4})?$/.test(zip)) invalid.push("US 우편번호 5자리");
+    if (mk === "KR" && !/^\d{5}$/.test(zip)) notes.push("우편번호 5자리 확인");
+  }
+
+  const phone = g("phone");
+  if (phone && phone.replace(/\D/g, "").length < 7) invalid.push("전화번호 자릿수");
+
+  const customs = g("customsCode");
+  if (mk === "KR") {
+    if (customs && !/^P\d{12}$/i.test(customs)) invalid.push("통관고유부호(P+12자리)");
+    else if (!customs) notes.push("통관고유부호 미입력");
+  }
+
+  const cardNum = g("cardNumber").replace(/\s+/g, "");
+  const cardOk = cardNum.length >= 13 && !!g("cardExp") && !!g("cardCvv") && !!g("cardName");
+  if (mk === "KR" && !cardOk) {
+    missing.push("결제 카드정보");
+  } else if (mk === "US") {
+    notes.push(cardOk ? "카드 폴백 준비됨" : "PayPal 주력 · 카드 선택");
+  }
+
+  // Per-field visual feedback
+  const setValidity = (id, ok, val) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.toggle("valid", !!val && ok);
+    el.classList.toggle("invalid", !!val && !ok);
+  };
+  setValidity("email", /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), email);
+  setValidity("zone", mk === "US" ? US_STATES.has(zone.toUpperCase()) : /^KR-\d{2}$/i.test(zone), zone);
+  setValidity("postalCode", mk === "US" ? /^\d{5}(?:-\d{4})?$/.test(zip) : /^\d{5}$/.test(zip), zip);
+  setValidity("customsCode", !customs || /^P\d{12}$/i.test(customs), customs);
+
+  const hEmail = document.getElementById("hEmail");
+  if (hEmail) { hEmail.textContent = !email ? "필수" : (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? "정상" : "형식 오류"); hEmail.className = "hint-pill " + (!email ? "" : (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? "ok" : "err")); }
+  const hZone = document.getElementById("hZone");
+  if (hZone) { const zOk = mk === "US" ? US_STATES.has(zone.toUpperCase()) : /^KR-\d{2}$/i.test(zone); hZone.textContent = !zone ? (mk==="US"?"2자리 주":"KR-xx") : (zOk ? "정상" : "확인 필요"); hZone.className = "hint-pill " + (!zone ? "" : (zOk ? "ok" : "err")); }
+  const hZip = document.getElementById("hZip");
+  if (hZip) { const pOk = mk === "US" ? /^\d{5}(?:-\d{4})?$/.test(zip) : /^\d{5}$/.test(zip); hZip.textContent = !zip ? "5자리" : (pOk ? "정상" : "확인 필요"); hZip.className = "hint-pill " + (!zip ? "" : (pOk ? "ok" : "err")); }
+  const hCust = document.getElementById("hCustoms");
+  if (hCust) { const cOk = /^P\d{12}$/i.test(customs); hCust.textContent = !customs ? "P+12자리" : (cOk ? "정상" : "형식 오류"); hCust.className = "hint-pill " + (!customs ? "" : (cOk ? "ok" : "err")); }
+
+  let level = "ok";
+  if (missing.length || invalid.length) level = "err";
+  else if (notes.some(n => /미입력|권장|확인/.test(n))) level = "warn";
+  return { ok: level === "ok", level, missing, invalid, notes, cardOk };
+}
+
+function fmtAge(ts){
+  if (!ts) return "";
+  const m = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+  if (m < 1) return "방금";
+  if (m < 60) return m + "분 전";
+  const h = Math.floor(m / 60);
+  return h + "시간 전";
+}
+
+function getPPCache(){
+  try { return JSON.parse(localStorage.getItem("cop.ppCache") || "null"); } catch { return null; }
+}
+function getSyncCache(mk){
+  try { return JSON.parse(localStorage.getItem("cop.syncCache." + (mk || S.market)) || "null"); } catch { return null; }
+}
+
+function setCardState(cardId, stId, level, stText, valText, subText){
+  const card = document.getElementById(cardId);
+  const st = document.getElementById(stId);
+  const val = document.getElementById(cardId.replace("Card","Val"));
+  const sub = document.getElementById(cardId.replace("Card","Sub"));
+  if (card) card.className = "pf-card " + (level || "");
+  if (st) st.textContent = stText;
+  if (val) val.textContent = valText;
+  if (sub) sub.textContent = subText;
+}
+
+function renderPreflight(){
+  let passCount = 0;
+
+  // 1. Geo / Network
+  if (S.market === "US") {
+    const rttTxt = S.geoRtt != null ? " · " + S.geoRtt + "ms" : "";
+    if (!S.geoChecked) {
+      setCardState("pfGeoCard", "pfGeoSt", "warn", "CHECK", "연결 확인 중…", "/meta.json 측정 대기");
+    } else if (S.geoUS) {
+      setCardState("pfGeoCard", "pfGeoSt", "ok", "GREEN", "US 직결" + rttTxt, "us.supreme.com 정상 접근 (목록+체크아웃)");
+      passCount++;
+    } else {
+      setCardState("pfGeoCard", "pfGeoSt", "err", "ERR", "US VPN / PAC 필요" + rttTxt, S.geoErr || "한국 IP 리다이렉트 감지 · Split-PAC 또는 VPN 켜기");
+    }
+  } else {
+    const rttTxt = S.geoRtt != null ? " · " + S.geoRtt + "ms" : "";
+    setCardState("pfGeoCard", "pfGeoSt", "ok", "GREEN", "KR 스토어 정상" + rttTxt, "shop.supreme.com 직결");
+    passCount++;
+  }
+
+  // 2. Profile & Billing
+  const pv = validateProfile();
+  const profBadge = document.getElementById("profBadge");
+  const payBadge = document.getElementById("payBadge");
+  if (profBadge) {
+    profBadge.textContent = pv.missing.length || pv.invalid.length ? "점검 필요" : "준비 완료";
+    profBadge.className = "hint-pill " + (pv.missing.length || pv.invalid.length ? "err" : "ok");
+  }
+  if (payBadge) {
+    payBadge.textContent = pv.cardOk ? "카드 입력됨" : (S.market === "US" ? "PayPal 주력" : "카드 미입력");
+    payBadge.className = "hint-pill " + (pv.cardOk ? "ok" : (S.market === "US" ? "" : "err"));
+  }
+  const tbProf = document.getElementById("tbProfile");
+  if (tbProf) {
+    tbProf.textContent = pv.level === "ok" ? "완료" : (pv.level === "warn" ? "확인" : "누락");
+    tbProf.className = "tab-badge " + pv.level;
+  }
+  if (pv.level === "ok") {
+    setCardState("pfProfCard", "pfProfSt", "ok", "GREEN", "입력 완료 (" + S.market + ")", pv.notes.join(" · ") || "필수 배송·결제 필드 이상 없음");
+    passCount++;
+  } else if (pv.level === "warn") {
+    setCardState("pfProfCard", "pfProfSt", "warn", "WARN", "배송지 완료 · 권고 확인", pv.notes.join(" · "));
+    passCount++;
+  } else {
+    const parts = [];
+    if (pv.missing.length) parts.push("누락: " + pv.missing.join(", "));
+    if (pv.invalid.length) parts.push("오류: " + pv.invalid.join(", "));
+    setCardState("pfProfCard", "pfProfSt", "err", "ERR", (pv.missing.length + pv.invalid.length) + "개 항목 보완 필요", parts.join(" / "));
+  }
+
+  // 3. PayPal (US) / KakaoPay+3DS (KR)
+  const ppTitle = document.getElementById("pfPayTitle");
+  const btnPP = document.getElementById("btnCheckPP");
+  const btnManPP = document.getElementById("btnManualPP");
+  if (S.market === "US") {
+    if (ppTitle) ppTitle.textContent = "3. PayPal 세션 캐시";
+    if (btnPP) btnPP.style.display = "";
+    if (btnManPP) btnManPP.style.display = "";
+    const pp = getPPCache();
+    if (pp && pp.loggedIn) {
+      const stale = (Date.now() - (pp.ts || 0)) > 3 * 3600e3;
+      const age = fmtAge(pp.ts);
+      setCardState("pfPayCard", "pfPaySt", stale ? "warn" : "ok", stale ? "WARN" : "GREEN",
+        "로그인 확인됨 · " + age,
+        (pp.manual ? "수동 확인" : "PayPal 세션 정상") + (stale ? " (3시간 경과 — 재확인 권장)" : " · One-Touch 준비됨"));
+      if (!stale) passCount++;
+    } else if (pp && pp.loggedIn === false) {
+      setCardState("pfPayCard", "pfPaySt", "err", "ERR", "로그인 필요", "PayPal 세션이 만료됨 — 팝업에서 로그인하세요");
+    } else {
+      setCardState("pfPayCard", "pfPaySt", "warn", "WARN", "세션 미확인", "드랍 전 'PayPal 세션 확인' 으로 로그인 유지 점검");
+    }
+  } else {
+    if (ppTitle) ppTitle.textContent = "3. 국내 결제 · 3DS 준비";
+    if (btnPP) btnPP.style.display = "none";
+    if (btnManPP) btnManPP.style.display = "none";
+    if (pv.cardOk) {
+      setCardState("pfPayCard", "pfPaySt", "ok", "GREEN", "카드 · 카카오페이 준비", "3DS·앱카드·카카오페이 폰 승인 대기");
+      passCount++;
+    } else {
+      setCardState("pfPayCard", "pfPaySt", "err", "ERR", "카드정보 미입력", "프로필·결제 탭에서 카드번호/만료/CVV 입력");
+    }
+  }
+
+  // 4. Store Pre-Sync
+  const sc = getSyncCache(S.market);
+  if (sc && sc.ts) {
+    const stale = (S.cfg.updatedAt && sc.ts < S.cfg.updatedAt) || (Date.now() - sc.ts) > 4 * 3600e3;
+    const age = fmtAge(sc.ts);
+    if (stale) {
+      setCardState("pfSyncCard", "pfSyncSt", "warn", "WARN", "재동기화 권장 · " + age, "패널 설정이 변경되었거나 오래됨 (타깃 " + (sc.targets||0) + "개)");
+    } else {
+      setCardState("pfSyncCard", "pfSyncSt", "ok", "GREEN", "스토어 캐시 동기화됨 · " + age,
+        STORE[S.market].replace("https://","") + " (타깃 " + (sc.targets||0) + "개)");
+      passCount++;
+    }
+  } else {
+    setCardState("pfSyncCard", "pfSyncSt", "warn", "WARN", "미동기화", "드랍 전 스토어 탭에 배송지·결제·타깃을 미리 저장");
+  }
+
+  // 5. Targets & Timing
+  const tgs = targetsParsed();
+  const minSub = readNumInput("minSubmit", DEF_DELAY.minSubmit);
+  const pSlow = readNumInput("rampStart", DEF_DELAY.pollSlow);
+  const pFast = readNumInput("pollFast", DEF_DELAY.pollFast);
+  const atcD = readNumInput("atcDelay", DEF_DELAY.atc);
+  const chkD = readNumInput("chkDelay", DEF_DELAY.chk);
+  const sumTxt = "폴링 " + (pSlow/1000) + "s→" + (pFast/1000) + "s · 담기/큐 " + (atcD/1000) + "s · 최소체류 " + (minSub/1000) + "s";
+  const badgeEl = document.getElementById("timingSummaryBadge");
+  if (badgeEl) badgeEl.textContent = sumTxt;
+  const tbSet = document.getElementById("tbSettings");
+  if (tbSet) tbSet.textContent = (pSlow/1000) + "s→" + (pFast/1000) + "s";
+  const tbCat = document.getElementById("tbCatalog");
+  if (tbCat) tbCat.textContent = String(tgs.length);
+
+  if (!tgs.length) {
+    setCardState("pfTgtCard", "pfTgtSt", "warn", "WARN", "타깃 0개 (입력 필요)", sumTxt);
+  } else if (minSub < 2000) {
+    setCardState("pfTgtCard", "pfTgtSt", "warn", "WARN", "타깃 " + tgs.length + "개 · 체류 <2s 주의", sumTxt);
+    passCount++;
+  } else {
+    const preview = tgs.slice(0,2).map(t => (t.kw.join(" ") || t.handles.join(" ")) + (t.sizes.length ? " [" + t.sizes[0] + "]" : "")).join(", ");
+    setCardState("pfTgtCard", "pfTgtSt", "ok", "GREEN", "타깃 " + tgs.length + "개 대기", preview + " · " + sumTxt);
+    passCount++;
+  }
+
+  const ovPill = document.getElementById("pfOverall");
+  const tbOv = document.getElementById("tbOverview");
+  if (ovPill) setPill(ovPill, passCount + "/5 준비", passCount === 5 ? "ok" : (passCount >= 3 ? "warn" : "err"));
+  if (tbOv) {
+    tbOv.textContent = passCount + "/5";
+    tbOv.className = "tab-badge " + (passCount === 5 ? "ok" : (passCount >= 3 ? "warn" : "err"));
+  }
+
+  // Helper & Token status badges
+  const hv = window.__COP_HELPER_VER__;
+  const hvEl = document.getElementById("helperVerBadge");
+  if (hvEl) hvEl.textContent = hv ? "HELPER v" + hv : "MISSION";
+
+  const tkSet = !!localStorage.getItem("cop.ghToken");
+  const tkBadge = document.getElementById("ghTokenBadge");
+  if (tkBadge) { tkBadge.textContent = tkSet ? "토큰 저장됨" : "미설정"; tkBadge.className = "hint-pill " + (tkSet ? "ok" : ""); }
+
+  renderDropChecklist(pv, passCount, hv, tkSet);
+}
+
+function renderDropChecklist(pv, passCount, hv, tkSet){
+  const ul = document.getElementById("dropChecklist");
+  if (!ul) return;
+  ul.textContent = "";
+  const pp = getPPCache();
+  const sc = getSyncCache(S.market);
+  const tgs = targetsParsed();
+  const rows = [
+    { ok: S.market === "KR" || S.geoUS, level: (S.market === "KR" || S.geoUS) ? "ok" : "err",
+      txt: S.market === "US" ? (S.geoUS ? "미국 IP / Split-PAC 직결 확인됨" : "미국 VPN 또는 cop-split.pac 연결 필요") : "KR 스토어 직결 확인됨" },
+    { ok: pv.level !== "err", level: pv.level,
+      txt: pv.level === "err" ? "배송지·결제 필수 항목 누락 (" + pv.missing.concat(pv.invalid).join(", ") + ")" : "배송지·결제 프로필 검증 통과" },
+    { ok: S.market === "US" ? !!(pp && pp.loggedIn) : pv.cardOk,
+      level: S.market === "US" ? (pp && pp.loggedIn ? "ok" : "warn") : (pv.cardOk ? "ok" : "err"),
+      txt: S.market === "US" ? (pp && pp.loggedIn ? "PayPal 로그인 세션 캐시 확인됨" : "PayPal 세션 확인 버튼으로 로그인 상태 점검 권장") : "KR 카드/결제 정보 입력 완료" },
+    { ok: !!(sc && sc.ts), level: sc && sc.ts ? "ok" : "warn",
+      txt: sc && sc.ts ? "스토어 origin 캐시 사전 동기화 완료" : "스토어 캐시 동기화 버튼으로 사전 주입 권장" },
+    { ok: tgs.length > 0, level: tgs.length > 0 ? "ok" : "warn",
+      txt: tgs.length > 0 ? "타깃 " + tgs.length + "개 등록됨 (우선순위 1번부터 매칭)" : "타깃을 1개 이상 추가하세요" },
+    { ok: !!hv, level: hv ? "ok" : "warn",
+      txt: hv ? "panel-helper v" + hv + " 연결됨 (체크아웃 팝업·새로고침 보존 활성)" : "panel-helper 미감지 (Tampermonkey 설치 권장 · 토큰=" + (tkSet?"있음":"없음") + ")" },
+  ];
+  for (const r of rows){
+    const li = document.createElement("li");
+    const dot = document.createElement("span");
+    dot.className = "chk-dot " + r.level;
+    const sp = document.createElement("span");
+    sp.textContent = r.txt;
+    li.append(dot, sp);
+    ul.appendChild(li);
+  }
+}
+
+/* ---------------- Pre-Flight Actions & Strict postMessage ---------------- */
+window.addEventListener("message", (ev) => {
+  const d = ev && ev.data;
+  if (!d || typeof d !== "object") return;
+  if (ev.origin === "https://www.paypal.com" && d.__cop === "paypal-session") {
+    const rec = { loggedIn: !!d.loggedIn, path: String(d.path || ""), manual: false, ts: Number(d.ts) || Date.now() };
+    try { localStorage.setItem("cop.ppCache", JSON.stringify(rec)); } catch {}
+    log("PayPal 세션 응답: " + (rec.loggedIn ? "로그인 확인됨" : "로그인 필요") + (rec.path ? " (" + rec.path + ")" : ""), rec.loggedIn ? "q" : "e");
+    renderPreflight();
+    return;
+  }
+  if ((ev.origin === "https://shop.supreme.com" || ev.origin === "https://us.supreme.com") && d.__cop === "cop-synced") {
+    const mk = d.market === "US" || d.market === "KR" ? d.market : S.market;
+    const rec = { market: mk, hasProfile: !!d.hasProfile, targets: Number(d.targets || 0), ts: Number(d.ts) || Date.now() };
+    try { localStorage.setItem("cop.syncCache." + mk, JSON.stringify(rec)); } catch {}
+    log("스토어 캐시 동기화 완료 (" + mk + ", 타깃 " + rec.targets + "개)", "q");
+    renderPreflight();
+  }
+});
+
+document.getElementById("btnCheckPP").onclick = () => {
+  const url = "https://www.paypal.com/myaccount/summary#cop-ppcheck&origin=" + encodeURIComponent(location.origin);
+  const pop = window.open(url, "cop-ppcheck", "popup,width=520,height=660,left=120,top=60");
+  if (!pop) { log("PayPal 팝업이 차단되었습니다. 브라우저 팝업 허용 후 다시 누르세요.", "e"); return; }
+  log("PayPal 세션 확인 창 열림 — 로그인 확인 후 자동 반영됩니다", "q");
+};
+document.getElementById("btnManualPP").onclick = () => {
+  try { localStorage.setItem("cop.ppCache", JSON.stringify({ loggedIn: true, manual: true, ts: Date.now() })); } catch {}
+  log("PayPal 세션 수동 확인 완료로 기록됨");
+  renderPreflight();
+};
+
+function preSyncStore(){
+  readForm();
+  const payload = Object.assign({
+    profile: profilePayload(),
+    payment: paymentPayload(),
+    targets: targetsParsed().map(t => ({ kw: t.kw, handles: t.handles, exclude: [], sizes: t.sizes, qty: 1, anySize: !t.sizes.length })),
+    syncOnly: true,
+    returnOrigin: location.origin,
+  }, timingPayload(false));
+  const url = STORE[S.market] + "/pages/shop#cop=" + b64url(payload);
+  const pop = window.open(url, "cop-presync", "popup,width=980,height=780,left=100,top=60");
+  if (!pop) { log("스토어 동기화 팝업이 차단되었습니다. 팝업 허용 후 다시 누르세요.", "e"); return; }
+  log("스토어 탭 설정 캐시 동기화 요청 (" + S.market + ") — ARM 안 함", "q");
+}
+document.getElementById("btnPreSync").onclick = preSyncStore;
+document.getElementById("btnSyncFromProfile").onclick = preSyncStore;
+document.getElementById("btnPfGeo").onclick = () => detectGeo();
+document.getElementById("btnPreflightAll").onclick = async () => {
+  readForm();
+  log("전체 사전점검 시작…", "q");
+  await detectGeo();
+  renderPreflight();
+  const pv = validateProfile();
+  if (pv.level === "err") log("배송지·결제 보완 필요: " + pv.missing.concat(pv.invalid).join(", "), "w");
+  if (S.market === "US" && !(getPPCache()?.loggedIn)) log("다음 단계: 'PayPal 세션 확인' 버튼을 눌러 로그인을 확인하세요.", "w");
+  if (!(getSyncCache(S.market)?.ts)) log("다음 단계: '배송지·결제 스토어 캐시 동기화' 버튼으로 스토어 캐시를 미리 저장하세요.", "w");
+  log("전체 사전점검 완료");
+};
+
+/* ---------------- Countdown Timer (Thu 11:00 NY = Fri 01:00 KST) ---------------- */
+function updateCountdown(){
+  const box = document.getElementById("cdBox");
+  const timeEl = document.getElementById("cdTime");
+  const subEl = document.getElementById("cdSub");
+  if (!box || !timeEl) return;
+  const now = Date.now();
+  const drop = nextDropEpoch();
+  if (!drop) { timeEl.textContent = "T---:--:--"; box.className = "cd-box"; return; }
+  const rem = drop - now;
+  const justDropped = rem > (7 * 86400e3 - 900e3);
+  if (justDropped) {
+    box.className = "cd-box err";
+    timeEl.textContent = "LIVE DROP";
+    if (subEl) subEl.textContent = "드랍 진행 중 · 즉시 감시";
+    return;
+  }
+  const sec = Math.max(0, Math.floor(rem / 1000));
+  const hh = String(Math.floor(sec / 3600)).padStart(2, "0");
+  const mm = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+  const ss = String(sec % 60).padStart(2, "0");
+  timeEl.textContent = "T-" + hh + ":" + mm + ":" + ss;
+  if (sec < 900) {
+    box.className = "cd-box err";
+    if (subEl) subEl.textContent = "임박 <15분 · 고속 대기";
+  } else if (sec < 3600) {
+    box.className = "cd-box warn";
+    if (subEl) subEl.textContent = "드랍 <1시간 · T-5~7분 ARM";
+  } else {
+    box.className = "cd-box";
+    if (subEl) subEl.textContent = "목 11:00 NY · 금 01:00 KST";
+  }
+}
+
+/* ---------------- Catalog & Shop Parsing ---------------- */
 function extractHandles(text){
   const out = [], seen = new Set();
   const re = /"handle":"([a-z0-9_-]+)"/g; let m;
@@ -393,11 +1373,19 @@ function variantsAt(html, i){
   }).filter(v=>v.id);
 }
 
-function emptyState(){ document.getElementById("dropItems").innerHTML = '<span class="muted">불러오는 중…</span>'; }
+function setMutedMsg(box, text){
+  if (!box) return;
+  box.textContent = "";
+  const sp = document.createElement("span");
+  sp.className = "muted";
+  sp.textContent = text;
+  box.appendChild(sp);
+}
+function emptyState(){ setMutedMsg(document.getElementById("dropItems"), "불러오는 중…"); }
 
 const DROP_CACHE = "cop.drop.v1";
-function dropCacheGet(){ try { return JSON.parse(localStorage.getItem(DROP_CACHE) || "null"); } catch (e) { return null; } }
-function dropCacheSet(d){ try { localStorage.setItem(DROP_CACHE, JSON.stringify(d)); } catch (e) {} }
+function dropCacheGet(){ try { return JSON.parse(localStorage.getItem(DROP_CACHE) || "null"); } catch { return null; } }
+function dropCacheSet(d){ try { localStorage.setItem(DROP_CACHE, JSON.stringify(d)); } catch {} }
 function ageMs(d){ return Date.now() - Date.parse((d && d.updated) || 0); }
 function ageLabel(d){ const h = Math.floor(ageMs(d) / 3600e3); return h < 1 ? "방금" : h + "시간 전"; }
 
@@ -414,11 +1402,14 @@ function renderDroplist(d){
     note.textContent = "이번 주 목록은 보통 월요일 공개입니다. 아래는 직전 주차(이미 솔드아웃) 목록이라 사이즈·체크아웃 확인용으로만 쓰세요.";
   }
   const box = document.getElementById("dropItems");
-  box.innerHTML = "";
-  if (!d.items.length){ box.innerHTML = '<span class="muted">항목 없음</span>'; return; }
+  box.textContent = "";
+  if (!d.items.length){ setMutedMsg(box, "항목 없음"); return; }
   for (const it of d.items){
     const c = document.createElement("div"); c.className = "card";
-    const im = document.createElement("img"); im.loading = "lazy"; im.src = it.img; im.alt = it.name;
+    const im = document.createElement("img"); im.loading = "lazy";
+    const src = safeUrl(it.img);
+    if (src) im.src = src;
+    im.alt = it.name;
     const bd = document.createElement("div"); bd.className = "bd";
     const t = document.createElement("div"); t.className = "t"; t.textContent = it.name;
     const add = document.createElement("button"); add.textContent = "타깃 추가";
@@ -427,7 +1418,6 @@ function renderDroplist(d){
   }
 }
 
-// r.jina.ai 는 drops.gg 를 CORS 없이 읽어 오는 통로 (x-return-format: html)
 async function jinaGet(url){
   const r = await fetch("https://r.jina.ai/" + url, { headers: { "x-return-format": "html" }, cache: "no-store" });
   if (!r.ok) throw new Error("HTTP " + r.status);
@@ -472,17 +1462,18 @@ async function loadDroplist(opts){
   try {
     const r = await fetch("droplist.json?t=" + Date.now(), { cache: "no-store" });
     if (r.ok) file = await r.json();
-  } catch (e) {}
+  } catch {}
   const best = [cache, file].filter(Boolean).sort((a, b) => Date.parse(b.updated || 0) - Date.parse(a.updated || 0))[0];
   if (best && !force) renderDroplist(best);
   if (!force && best && ageMs(best) < 24 * 3600e3) return;
-  if (force) document.getElementById("dropItems").innerHTML = '<span class="muted">drops.gg 에서 직접 받는 중…</span>';
+  if (force) setMutedMsg(document.getElementById("dropItems"), "drops.gg 에서 직접 받는 중…");
   try {
     renderDroplist(await fetchDroplistDirect());
   } catch (e) {
-    if (!best) document.getElementById("dropItems").innerHTML = '<span class="muted">리스트 없음 (' + e.message + ')</span>';
+    if (!best) setMutedMsg(document.getElementById("dropItems"), "리스트 없음 (" + e.message + ")");
   }
 }
+
 function kwOf(name){
   return name.replace(/®/g,"").replace(/\s+/g," ").trim().toLowerCase().split(" ").filter(Boolean).slice(0,6).join("|");
 }
@@ -510,7 +1501,7 @@ async function loadList(mode){
     if (gen !== S.listGen || market !== S.market) return;
     if (heads.err && S.market === "US" && !S.geoUS){
       setPill(document.getElementById("pollStat"), "US 불통", "err");
-      document.getElementById("items").innerHTML = '<span class="muted">미국 IP 필요 — VPN 켜고 새로고침</span>';
+      setMutedMsg(document.getElementById("items"), "미국 IP 필요 — VPN/PAC 켜고 새로고침");
       return;
     }
     if (heads.queued || heads.err){
@@ -523,7 +1514,6 @@ async function loadList(mode){
     }
     S.queue = 0;
 
-    // 주경로: /pages/shop 의 products-json 으로 1회 요청에 전 상품+재고 로드 (/products/* 0회)
     if (heads.hasCatalog){
       S.known = new Set(heads.handles);
       S.items = heads.items;
@@ -532,7 +1522,6 @@ async function loadList(mode){
       return;
     }
 
-    // Fallback: products-json 없을 때만 /products/* 개별 조회
     const all = heads.handles;
     let targets;
     if (mode === "full" || !S.known.size){
@@ -584,7 +1573,21 @@ async function loadList(mode){
   } finally { if (gen === S.listGen) S.busy = false; }
 }
 
-// 같은 style 끼리 묶고 핸들 중복은 버린다
+const COLOR_HEX = {
+  black:"#111318", white:"#f3f4f6", red:"#dc2626", navy:"#1e3a5f", blue:"#2563eb",
+  royal:"#1d4ed8", pink:"#ec4899", green:"#16a34a", olive:"#4d5d38", grey:"#9ca3af",
+  gray:"#9ca3af", heather:"#9ca3af", yellow:"#eab308", orange:"#ea580c", purple:"#7c3aed",
+  brown:"#6b4423", tan:"#c2a378", khaki:"#b5a47f", cream:"#efe8d8", natural:"#ede7d5",
+  gold:"#d4af37", silver:"#cbd5e1", camo:"#525e42", teal:"#0d9488", burgundy:"#6b1d2f",
+};
+function swatchColor(c){
+  const low = String(c || "").toLowerCase();
+  for (const [k, hex] of Object.entries(COLOR_HEX)) {
+    if (low.includes(k)) return hex;
+  }
+  return "#475569";
+}
+
 function groupByStyle(list){
   const groups = new Map();
   for (const it of list){
@@ -605,11 +1608,15 @@ function buildCard(key, group){
   const pick = pickOf(key, group);
   const cur = group.find(i => i.handle === pick.h) || group[0];
   const d = document.createElement("div"); d.className = "card";
-  const im = document.createElement("img"); im.loading = "lazy"; im.src = cur.img; im.alt = cur.title;
+  const im = document.createElement("img"); im.loading = "lazy";
+  const imgUrl = safeUrl(cur.img);
+  if (imgUrl) im.src = imgUrl;
+  im.alt = cur.title;
   const bd = document.createElement("div"); bd.className = "bd";
   const t = document.createElement("div"); t.className = "t"; t.textContent = cur.title;
   const p = document.createElement("div"); p.className = "p";
-  p.textContent = (cur.price ? cur.price.toLocaleString() : "") + (group.length > 1 ? " · " + group.length + "색" : "");
+  const priceStr = cur.price ? (S.market === "US" ? "$" + cur.price.toLocaleString() : "₩" + cur.price.toLocaleString()) : "";
+  p.textContent = priceStr + (group.length > 1 ? (priceStr ? " · " : "") + group.length + "색" : "");
   bd.append(t, p);
   const refreshCard = () => d.replaceWith(buildCard(key, group));
   const syncTouched = () => { pick.touched = pick.sizes.size > 0 || pick.h !== pick.defH; };
@@ -621,7 +1628,8 @@ function buildCard(key, group){
     for (const g of group){
       const c = document.createElement("span");
       c.className = "chip col" + (g.handle === cur.handle ? " sel" : "") + (g.variants.some(v=>v.available) ? "" : " out");
-      c.textContent = g.color || "기본";
+      const sw = document.createElement("span"); sw.className = "swatch"; sw.style.background = swatchColor(g.color);
+      c.append(sw, document.createTextNode(g.color || "기본"));
       if (g.handle !== cur.handle) c.onclick = () => { pick.h = g.handle; syncTouched(); refreshCard(); };
       cs.appendChild(c);
     }
@@ -632,14 +1640,13 @@ function buildCard(key, group){
     const c = document.createElement("span");
     c.className = "chip" + (v.available ? "" : " out") + (pick.sizes.has(v.title) ? " sel" : "");
     c.textContent = v.title || v.id;
-    // 품절이어도 눌러서 담아둘 수 있다 (드랍 때 재고가 붙는 경우가 많다)
     c.onclick = () => { pick.sizes.has(v.title) ? pick.sizes.delete(v.title) : pick.sizes.add(v.title); syncTouched(); refreshCard(); };
     chips.appendChild(c);
   }
   bd.append(chips);
   const ft = document.createElement("div"); ft.className = "ft";
   const add = document.createElement("button"); add.textContent = "타깃 추가";
-  const go = document.createElement("button"); go.textContent = "체크아웃";
+  const go = document.createElement("button"); go.textContent = "체크아웃"; go.className = "primary";
   go.disabled = !cur.variants.some(v=>v.available);
   add.onclick = () => { addFromCard(key, group); refreshCard(); };
   go.onclick = () => {
@@ -651,20 +1658,43 @@ function buildCard(key, group){
   d.append(im, bd);
   return d;
 }
+
+const CAT_RES = {
+  hoodie: /hood|sweatshirt|crewneck|zip|pullover|fleece/i,
+  tee: /\btee\b|t-shirt|top|shirt|jersey|polo|henley|tank/i,
+  jacket: /jacket|coat|parka|vest|anorak|varsity|blazer|shell/i,
+  hat: /hat|cap|beanie|balaclava|trooper|beret|crusher/i,
+  acc: /bag|backpack|duffle|skate|deck|pin|keychain|bottle|sticker|socks|boxer|towel|lamp|chair/i,
+};
+
 function render(){
   const box = document.getElementById("items");
   const f = (document.getElementById("filter").value||"").toLowerCase();
-  const list = S.items.filter(it => !f || it.title.toLowerCase().includes(f) || (it.color||"").toLowerCase().includes(f));
+  const cat = S.catFilter || "all";
+  const list = S.items.filter(it => {
+    if (f && !it.title.toLowerCase().includes(f) && !(it.color||"").toLowerCase().includes(f)) return false;
+    if (cat === "instock") return it.variants.some(v => v.available);
+    if (cat !== "all" && CAT_RES[cat]) return CAT_RES[cat].test(it.title);
+    return true;
+  });
   const totalVar = S.items.reduce((a,b)=>a+b.variants.length,0);
   const inVar = S.items.reduce((a,b)=>a+b.variants.filter(v=>v.available).length,0);
-  document.getElementById("stat").innerHTML = "<span>상품 <b>"+list.length+"</b></span><span>재고 사이즈 <b>"+inVar+"</b>/"+totalVar+"</span>";
-  box.innerHTML = "";
-  if (!list.length){ box.innerHTML = '<span class="muted">항목 없음</span>'; return; }
+  const statEl = document.getElementById("stat");
+  if (statEl) {
+    statEl.textContent = "";
+    const s1 = document.createElement("span"); s1.append("표시 상품 ", Object.assign(document.createElement("b"), { textContent: String(list.length) }));
+    const s2 = document.createElement("span"); s2.append("전체 ", Object.assign(document.createElement("b"), { textContent: String(S.items.length) }));
+    const s3 = document.createElement("span"); s3.append("재고 사이즈 ", Object.assign(document.createElement("b"), { textContent: String(inVar) }), "/" + totalVar);
+    statEl.append(s1, s2, s3);
+  }
+  box.textContent = "";
+  if (!list.length){ setMutedMsg(box, S.items.length ? "필터 조건에 맞는 상품 없음" : "항목 없음"); return; }
   const frag = document.createDocumentFragment();
   const groups = groupByStyle(list);
   for (const [key, group] of groups) frag.appendChild(buildCard(key, group));
   box.appendChild(frag);
 }
+
 function addFromCard(key, group){
   const pick = S.pick[key]; if (!pick) return;
   const cur = group.find(i => i.handle === pick.h); if (!cur) return;
@@ -726,6 +1756,7 @@ async function checkout(it, v, autoSubmit, shouldAbort){
   }
 }
 
+/* ---------------- Target Parsing & Priority Queue ---------------- */
 function normText(s){
   return String(s||"").toLowerCase().replace(/[®™]/g,"").replace(/\s+/g," ").trim();
 }
@@ -789,24 +1820,53 @@ function addTargetLine(line){
   cur.push(line); writeTargets(cur); log("타깃 추가: " + line.replace(/;/g," "));
 }
 function dropTargetLine(i){ const cur = targetLines(); cur.splice(i,1); writeTargets(cur); }
+function moveTargetLine(i, dir){
+  const cur = targetLines();
+  const j = i + dir;
+  if (j < 0 || j >= cur.length) return;
+  [cur[i], cur[j]] = [cur[j], cur[i]];
+  writeTargets(cur);
+}
+
 function renderTgtChips(){
   const box = document.getElementById("tgtChips"); if (!box) return;
-  box.innerHTML = "";
+  box.textContent = "";
   const lines = targetLines();
-  if (!lines.length){ box.innerHTML = '<span class="muted" style="font-size:11px">아직 없음</span>'; return; }
+  const cntEl = document.getElementById("tgtCountTxt");
+  if (cntEl) cntEl.textContent = "(" + lines.length + "개)";
+  if (!lines.length){
+    setMutedMsg(box, "등록된 타깃이 없습니다. 위 빠른 추가나 카탈로그에서 상품을 선택하세요.");
+    return;
+  }
   lines.forEach((line, i)=>{
     const t = parseTgt(line); if (!t) return;
-    const c = document.createElement("span"); c.className = "chip";
-    const b = document.createElement("b"); b.textContent = (t.kw.join(" ") || t.handles.join(" "));
-    c.append(b);
-    if (t.sizes.length) c.append(document.createTextNode(" / " + t.sizes.join(",")));
-    if (t.handles.length) { const m = document.createElement("i"); m.style.color = "#7aa7ff"; m.textContent = " 색"; c.append(m); }
-    const x = document.createElement("span"); x.textContent = "×"; x.title = "삭제";
-    x.onclick = ()=>dropTargetLine(i);
-    c.append(x);
-    box.appendChild(c);
+    const row = document.createElement("div"); row.className = "tgt-row";
+    const rk = document.createElement("span"); rk.className = "tgt-rank"; rk.textContent = "#" + (i + 1);
+    const info = document.createElement("div"); info.className = "tgt-info";
+    const kw = document.createElement("span"); kw.className = "tgt-kw"; kw.textContent = t.kw.join(" ") || t.handles.join(" ");
+    info.appendChild(kw);
+    const sz = document.createElement("span"); sz.className = "tgt-meta";
+    sz.textContent = t.sizes.length ? t.sizes.join(" | ") : "ANY SIZE";
+    info.appendChild(sz);
+    if (t.handles.length) {
+      const col = document.createElement("span"); col.className = "tgt-meta col";
+      col.textContent = "색 고정";
+      info.appendChild(col);
+    }
+    const btns = document.createElement("div"); btns.className = "tgt-btns";
+    const up = document.createElement("button"); up.className = "xs"; up.textContent = "▲"; up.title = "우선순위 올리기";
+    up.disabled = i === 0; up.onclick = () => moveTargetLine(i, -1);
+    const dn = document.createElement("button"); dn.className = "xs"; dn.textContent = "▼"; dn.title = "우선순위 내리기";
+    dn.disabled = i === lines.length - 1; dn.onclick = () => moveTargetLine(i, 1);
+    const del = document.createElement("button"); del.className = "xs danger"; del.textContent = "×"; del.title = "삭제";
+    del.onclick = () => dropTargetLine(i);
+    btns.append(up, dn, del);
+    row.append(rk, info, btns);
+    box.appendChild(row);
   });
 }
+
+/* ---------------- Auto Refresh & Panel Watch ---------------- */
 function stopAuto(){
   S.watchGen++;
   if (S.auto) clearTimeout(S.auto);
@@ -883,7 +1943,7 @@ function b64url(obj){
 function nextDropEpoch(){
   const fmt = new Intl.DateTimeFormat("en-US", { timeZone:"America/New_York", weekday:"short", hour:"2-digit", minute:"2-digit", hour12:false });
   let t = Date.now();
-  t -= t % 60000;   // 분 경계로 맞춰 초 오차 제거
+  t -= t % 60000;
   for (let i = 0; i < 60*24*9; i++){
     const p = {};
     for (const part of fmt.formatToParts(new Date(t))) p[part.type] = part.value;
@@ -927,6 +1987,7 @@ function timingPayload(isStandby){
     readNumInput("pollFast", DEF_DELAY.pollFast), readNumInput("minSubmit", DEF_DELAY.minSubmit));
 }
 
+/* ---------------- Remote & Script Actions ---------------- */
 async function ghWriteState(arm){
   const t = localStorage.getItem("cop.ghToken");
   if (!t){ log("GitHub 토큰을 먼저 저장하세요", "e"); return; }
@@ -941,12 +2002,11 @@ async function ghWriteState(arm){
       try {
         const prev = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob((cur.content || "").replace(/\n/g, "")), c => c.charCodeAt(0))));
         if (prev && prev.byMarket) byMarket = prev.byMarket;
-      } catch (e) {}
+      } catch {}
     }
     const now = Date.now();
     const targets = arm ? targetLines() : [];
     byMarket[S.market] = { arm, ts: now, targets };
-    // 구형 단일 슬롯도 최신 값으로 맞춰 둔다 (낡은 스크립트 호환)
     const payload = JSON.stringify({ arm, market: S.market, ts: now, byMarket, targets });
     const bytes = new TextEncoder().encode(payload);
     let bin = ""; bytes.forEach(b => bin += String.fromCharCode(b));
@@ -994,51 +2054,71 @@ async function setMarket(m){
   S.market = m;
   S.listGen++; S.busy = false;
   S.items = []; S.pick = {}; S.watch = null; S.known = new Set();
+  S.geoChecked = false; S.geoRtt = null; S.geoErr = "";
   document.getElementById("mKR").className = m === "KR" ? "on" : "";
   document.getElementById("mUS").className = m === "US" ? "on" : "";
   document.getElementById("lbZone").textContent = m === "KR" ? "주/도 코드" : "주 (예: DE)";
   document.getElementById("zone").placeholder = m === "KR" ? "KR-11" : "DE";
   loadForm(); stopAuto(); stopWatch(); render();
   await detectGeo();
-  document.getElementById("items").innerHTML = '<span class="muted">불러오는 중…</span>';
+  setMutedMsg(document.getElementById("items"), "불러오는 중…");
   await loadList("full");
 }
 
 async function detectGeo(){
   const bn = document.getElementById("bnGeo");
   bn.className = "banner";
-  if (S.market === "KR"){ setPill(document.getElementById("geo"), "KR 스토어", "ok"); S.geoUS = false; return; }
+  if (S.market === "KR"){
+    setPill(document.getElementById("geo"), "KR 스토어", "ok");
+    S.geoUS = false; S.geoChecked = true;
+    const t0 = performance.now();
+    try {
+      const r = await fetch("https://shop.supreme.com/meta.json?x=" + Date.now(), { cache:"no-store" });
+      if (r.ok) S.geoRtt = Math.round(performance.now() - t0);
+    } catch {}
+    renderPreflight();
+    return;
+  }
   setPill(document.getElementById("geo"), "확인 중…");
+  const t0 = performance.now();
   try {
     const r = await fetch("https://us.supreme.com/meta.json?x=" + Date.now(), { cache:"no-store" });
+    S.geoRtt = Math.round(performance.now() - t0);
     const j = await r.json();
-    if ((j.ships_to_countries||[]).includes("US")){ S.geoUS = true; setPill(document.getElementById("geo"), "US 직결", "ok"); }
-    else {
+    S.geoChecked = true;
+    if ((j.ships_to_countries||[]).includes("US")){
+      S.geoUS = true;
+      S.geoErr = "";
+      setPill(document.getElementById("geo"), "US 직결 · " + S.geoRtt + "ms", "ok");
+    } else {
       S.geoUS = false;
+      S.geoErr = "us.supreme.com 이 KR로 리다이렉트됨 — VPN 또는 cop-split.pac 활성화 필요";
       setPill(document.getElementById("geo"), "KR 우회 중", "err");
       bn.className = "banner bad show";
-      bn.textContent = "지금 IP는 미국이 아니라 us.supreme.com 이 한국 스토어로 넘어갑니다. 미국 VPN을 켜고 새로고침하세요. (목록이 안 뜨고, 체크아웃만 MCP로 우회됩니다)";
+      bn.textContent = "지금 IP는 미국이 아니라 us.supreme.com 이 한국 스토어로 넘어갑니다. 미국 VPN 또는 PAC 프록시를 켜고 새로고침하세요. (목록이 안 뜨고, 체크아웃만 MCP로 우회됩니다)";
     }
   } catch {
+    S.geoRtt = Math.round(performance.now() - t0);
+    S.geoChecked = true;
     S.geoUS = false;
+    S.geoErr = "us.supreme.com 연결 차단 — 미국 VPN/PAC 연결 필요 (MCP 우회 가능)";
     setPill(document.getElementById("geo"), "US 불통", "err");
     bn.className = "banner bad show";
-    bn.textContent = "us.supreme.com 이 응답을 막았습니다(한국 IP 리다이렉트). 미국 VPN을 켜고 새로고침하면 목록이 뜹니다. 지금도 variant 번호를 직접 넣으면 MCP 체크아웃은 됩니다.";
+    bn.textContent = "us.supreme.com 이 응답을 막았습니다(한국 IP 리다이렉트). 미국 VPN 또는 PAC를 켜고 새로고침하면 목록이 뜹니다. 지금도 variant 번호를 직접 넣으면 MCP 체크아웃은 됩니다.";
   }
+  renderPreflight();
 }
 
+/* ---------------- Event Listeners ---------------- */
 document.getElementById("mKR").onclick = () => setMarket("KR");
 document.getElementById("mUS").onclick = () => setMarket("US");
 document.getElementById("btnRefresh").onclick = () => loadList("full");
 document.getElementById("btnDropDirect").onclick = () => loadDroplist({ force: true });
 document.getElementById("filter").oninput = () => render();
-document.getElementById("targets").addEventListener("input", () => renderTgtChips());
+document.getElementById("targets").addEventListener("input", () => { renderTgtChips(); renderPreflight(); });
 document.getElementById("btnSave").onclick = () => { readForm(); log("저장됨"); };
 document.getElementById("btnFill").onclick = () => { S.cfg.p[S.market] = {}; save(); loadForm(); log("결제정보 지움"); };
-document.getElementById("btnAuto").onclick = () => {
-  if (S.auto) stopAuto();
-  else startAuto(4000);
-};
+document.getElementById("btnAuto").onclick = () => { if (S.auto) stopAuto(); else startAuto(4000); };
 document.getElementById("btnMCP").onclick = () => {
   const raw = (document.getElementById("manualVar").value||"").match(/\d{8,}/);
   if (!raw) { log("variant 번호를 넣으세요", "e"); return; }
@@ -1056,7 +2136,6 @@ document.getElementById("btnDropAll").onclick = () => {
     if (targetLines().length > before) n++;
   }
   if (picked) { render(); log(n ? n + "개 추가됨" : "선택한 항목이 이미 타깃에 있음"); return; }
-  // 카드 선택이 전혀 없을 때만 드랍 리스트 카드 전부 추가
   const cards = [...document.querySelectorAll("#dropItems .card .t")].map(e=>e.textContent);
   if (!cards.length) { log("선택된 항목 없음", "e"); return; }
   cards.forEach((c)=>addTargetFromName(c));
@@ -1064,13 +2143,52 @@ document.getElementById("btnDropAll").onclick = () => {
 };
 document.getElementById("btnSelClear").onclick = () => { S.pick = {}; render(); };
 
+document.querySelectorAll("#catFilters .cat-chip").forEach(btn => {
+  btn.onclick = () => {
+    S.catFilter = btn.dataset.cat || "all";
+    document.querySelectorAll("#catFilters .cat-chip").forEach(b => b.classList.toggle("on", b === btn));
+    render();
+  };
+});
+
+document.getElementById("btnQuickTgtAdd").onclick = () => {
+  const kw = (document.getElementById("quickTgtKw").value || "").trim().toLowerCase().replace(/\s+/g, "|");
+  const sz = (document.getElementById("quickTgtSz").value || "").trim();
+  if (!kw) { log("키워드를 입력하세요", "w"); return; }
+  addTargetLine([kw, "", sz].join(";"));
+  document.getElementById("quickTgtKw").value = "";
+};
+document.getElementById("btnBoxLogoPreset").onclick = () => {
+  const sz = (document.getElementById("quickTgtSz").value || document.getElementById("dropSize").value || "L|XL").trim();
+  addTargetLine(["box|logo", "", sz].join(";"));
+};
+
+document.getElementById("btnCopyLog").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(document.getElementById("log").innerText || "");
+    log("로그가 클립보드에 복사됨");
+  } catch { log("클립보드 복사 실패", "w"); }
+};
+document.getElementById("btnClearLog").onclick = () => { document.getElementById("log").textContent = ""; };
+
+document.getElementById("btnResetTiming").onclick = () => {
+  S.cfg.delay = Object.assign({}, DEF_DELAY);
+  save();
+  loadForm();
+  log("타이밍 권장 기본값으로 복원됨");
+};
+
 document.getElementById("btnSaveToken").onclick = () => {
   const v = document.getElementById("ghToken").value.trim();
   if (v) { localStorage.setItem("cop.ghToken", v); log("토큰 저장됨"); } else { localStorage.removeItem("cop.ghToken"); log("토큰 삭제됨"); }
+  renderPreflight();
 };
 document.getElementById("btnStandby").onclick = standbyTab;
+document.getElementById("btnStandby2").onclick = standbyTab;
 document.getElementById("btnRemoteArm").onclick = () => ghWriteState(true);
+document.getElementById("btnRemoteArm2").onclick = () => ghWriteState(true);
 document.getElementById("btnRemoteStop").onclick = () => ghWriteState(false);
+document.getElementById("btnRemoteStop2").onclick = () => ghWriteState(false);
 document.getElementById("btnArm").onclick = armWithScript;
 document.getElementById("btnWatch").onclick = startWatch;
 document.getElementById("btnStop").onclick = () => { stopAuto(); stopWatch(); setPill(document.getElementById("pollStat"), "정지", ""); log("정지"); };
@@ -1083,8 +2201,24 @@ document.getElementById("btnScript").onclick = () => {
   a.download = "supreme-cop.user.js"; a.click();
 };
 
+// Live validation on profile & timing inputs
+for (const k of F) {
+  const el = document.getElementById(k);
+  if (el) el.addEventListener("input", () => { if (k === "cardNumber") updateCardMask(); renderPreflight(); });
+}
+for (const k of ["atcDelay","chkDelay","minSubmit","rampStart","pollFast","jitter"]) {
+  const el = document.getElementById(k);
+  if (el) el.addEventListener("input", () => renderPreflight());
+}
+
+window.addTargetFromName = addTargetFromName;
+window.armWithScript = armWithScript;
+window.ghWriteState = ghWriteState;
+
 loadDroplist();
 { const tk = localStorage.getItem("cop.ghToken"); if (tk) document.getElementById("ghToken").value = tk; }
+updateCountdown();
+setInterval(updateCountdown, 1000);
 setMarket("KR");
 (async () => {
   for (let t = 0; t < 4; t++){
