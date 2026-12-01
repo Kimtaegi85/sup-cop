@@ -34,8 +34,9 @@ Set-ItemProperty $k ProxyEnable 0
 
 - `cop-split.pac`은 `us.supreme.com`만 프록시로 보내고 나머지는 직결. 프록시 후보는 파일 안에서 관리
 - 프록시가 죽으면 US 탭이 KR로 리다이렉트된다 → 후보를 갱신하고 PAC을 다시 올린다
-- 후보 생존 판정(2026-11-02 실측 기준): `us.supreme.com/meta.json`이 `"country":"US"` 로 200이면 살아있음.
-  `34.43.46.91:443` 은 죽어 있어 PAC에서 뺐다
+- 후보 생존 판정(2026-12-01 실측): `us.supreme.com/meta.json`이 `"country":"US"` 로 200이면 살아있음.
+  `34.43.46.91:443` 와 `130.127.204.197:8080` 둘 다 현재 타임아웃(사망) — US 스토어프론트 감시 전 새 US 프록시로 교체 필요
+  (단, `us-production.myshopify.com/api/ucp/mcp` 와 `/checkouts/cn/...` 는 한국 IP 직결로도 열림)
 - /pages/shop 은 같은 IP에 shared 프록시를 여러 명이 쓰면 `local_rate_limited` + `retry-after: 60` 을 띄운다.
   스크립트는 retry-after를 최대 15초까지 존중하지만, 60초가 걸리면 드랍 중 감지가 밀리므로
   **살아있는 후보 2개 이상 + 하나는 드랍 전용**으로 두는 게 안전하다
@@ -63,20 +64,21 @@ Set-ItemProperty $k ProxyEnable 0
 ## 결제수단
 
 - **KR = 카카오페이**: `#payment-tiles-More Payment Options` → kakao 타일 자동 선택. 카드 정보는 채우지 않음
-- **US = PayPal**: PayPal은 메인 CTA가 잠기고 지갑 iframe의 `paypal-button`을 눌러야 열린다.
-  스크립트가 iframe에 postMessage로 클릭을 지시하고 확인 신호를 받으면 종료한다.
+- **US = PayPal**: PayPal 라디오 선택 시 메인 `#checkout-pay-button` 이 사라지고 하단 `PAY_WITH_PAYPAL-iframe` (`wallet=PAY_WITH_PAYPAL`, 내부 `button[aria-label="process payment"]`) 이 생긴다.
+  스크립트가 상단 Express(`PAYPAL_EXPRESS-iframe`)가 아닌 하단 결제 iframe 에만 클릭을 지시하고 확인 신호를 받으면 종료한다.
+  패널 MCP 체크아웃(`us-production.myshopify.com/checkouts/cn/...`)도 `#cop=` 해시와 `buyer` 로 프로필/결제정보를 전달해 자동입력한다.
   마지막 "Pay"는 PayPal 화면에서 사람이 누른다
-- US 주소는 주(2자리)·ZIP(5자리)가 맞아야 하고, 주소가 KR이면 배송수단이 안 뜬다
+- US 주소는 `countryCode=US` 확정 후 `#shippingAddressForm` 에 주(2자리 또는 풀네임)·ZIP(5자리)을 입력한다. 배송 옵션은 단일 Standard($10) 자동 확정 감지 시 대기 없이 통과한다
 
 ## 패널/스크립트 고치기
 
-- 패널 HTML 원본은 `panel.src.html`. 수정한 뒤 `node scripts/build-panel.mjs` 로 index.html 을 다시 만든다
-  (매번 새 salt/IV. `index.html` 을 직접 고치면 다음 빌드에서 날아간다)
-- 타깃 줄 형식: `키워드1|키워드2;핸들1|핸들2;사이즈1|사이즈2` — 핸들이 있으면 그 색(상품)만, 사이즈를 비우면 아무 사이즈나 잡는다.
+- 패널 HTML 원본은 `panel.src.html`. 수정한 뒤 `COP_PW='...' node scripts/build-panel.mjs` 로 index.html 을 다시 만든다
+  (매번 새 salt/IV + 자동 복호화 검증. `COP_PW` 미지정 시 빌드 거부, `index.html` 을 직접 고치면 다음 빌드에서 날아간다)
+- 타깃 줄 형식: `키워드1|키워드2;핸들1|핸들2;사이즈1|사이즈2` — 핸들이 있으면 그 색(상품)만, 핸들 없이 키워드에 색 이름(`black` 등)을 넣어도 매칭된다. 사이즈를 비우면 아무 사이즈나 잡는다.
   예전 쉼표 형식(`키워드1,키워드2,사이즈`)도 그대로 읽힌다. 패널 카드에서 색/사이즈를 눌러 추가하면 이 형식이 자동으로 쌓인다
-- 한 번에 최대 3개까지 담고(타깃 순서 우선) 체크아웃은 마지막에 한 번만 한다
+- 감지: `/pages/shop` 의 `products-json` 전체를 1회 파싱해 전 상품+variants 를 즉시 매칭한다(신규 상품 + 품절→재입고, `/products/*` 추가 요청 0회). 한 번에 최대 3개까지(같은 style 중복 제외, 멀티 타깃은 배치 `/cart/add.js` 1회 시도 후 실패 시 개별) 담고 체크아웃은 마지막에 한 번만 한다
 - 확인: `node --check dist/*.js`, `node scripts/selftest.mjs`, `node scripts/matchtest.mjs`. 배포 검증은 index.html 을 복호화해 dist 와 비교
-- `state.json` 은 `byMarket.KR` / `byMarket.US` 슬롯에 쓴다. 슬롯 없이 `market:"KR"` 만 쓰면 US 탭이 명령을 무시한다
+- `state.json` 은 `byMarket.KR` / `byMarket.US` 슬롯에 `arm`·`ts`·`targets` 를 함께 쓴다. 슬롯 없이 `market:"KR"` 만 쓰면 US 탭이 명령을 무시한다
 
 ## 하면 안 되는 것
 

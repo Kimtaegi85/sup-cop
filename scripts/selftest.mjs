@@ -1,20 +1,25 @@
-// 타깃 줄 파서 자체검증: 유저스크립트와 패널이 같은 규칙으로 자르는지 확인한다.
+// 타깃 파서, 사이즈 정규화, 지연 계산, 원격 슬롯, 패널 JS 구문 자체검증
 // 실행: node scripts/selftest.mjs
 import fs from "node:fs";
 import assert from "node:assert/strict";
 
 const us = fs.readFileSync("dist/supreme-cop.latest.user.js", "utf8");
 const ph = fs.readFileSync("panel.src.html", "utf8");
-const build = (src, re, name) => {
+const build = (src, re, name, args = []) => {
   const m = src.match(re);
   assert.ok(m, "함수 추출 실패: " + name);
-  return new Function(m[0] + `\nreturn ${name};`)();
+  return new Function(...args, m[0] + `\nreturn ${name};`);
 };
-const parseUs = build(us, /\/\* target-parse \*\/[\s\S]*?\n  }\n/, "parseTargetLine");
-const parsePh = build(ph, /const SIZE_RE[\s\S]*?function parseTgt\(line\)\{[\s\S]*?\n\}/, "parseTgt");
 
+// 1. 패널 인라인 스크립트 JS 구문 체크
+const scriptM = ph.match(/<script>([\s\S]*?)<\/script>/);
+assert.ok(scriptM, "panel.src.html <script> 추출 실패");
+new Function(scriptM[1]);
 
-
+const parseUs = build(us, /\/\* target-parse \*\/[\s\S]*?\n  \}\n/, "parseTargetLine")();
+const parsePh = build(ph, /const SIZE_RE[\s\S]*?function parseTgt\(line\)\{[\s\S]*?\n\}/, "parseTgt")();
+const normUs = build(us, /\/\* norm-size \*\/[\s\S]*?\n  \}\n/, "normSize")();
+const normPh = build(ph, /function normSize\(s\)\{[\s\S]*?\n\}/, "normSize")();
 
 const cases = [
   ["nike|air force,10.5", ["nike", "air force"], ["10.5"]],
@@ -23,9 +28,11 @@ const cases = [
   ["nike,air force", ["nike", "air force"], []],             // 구형, 사이즈 없음
   ["hoodie, L|XL", ["hoodie"], ["L", "XL"]],
   ["hoodie,X-Large|M", ["hoodie"], ["X-Large", "M"]],
+  ["hoodie,XX-Large|2XL", ["hoodie"], ["XX-Large", "2XL"]],
   ["nike,airforce,10.5", ["nike", "airforce"], ["10.5"]],     // 구형, 한 단어 키워드
   ["box,One Size", ["box"], ["One Size"]],
   ["hoodie,s|m|l", ["hoodie"], ["s", "m", "l"]],
+  ["cap,7 1/2|7 3/8", ["cap"], ["7 1/2", "7 3/8"]],
 ];
 
 for (const [line, kw, sizes] of cases) {
@@ -46,12 +53,144 @@ assert.deepEqual({ kw: h1.kw, h: h1.handles, s: h1.sizes }, { kw: ["nike", "air 
 const h2 = parseUs("box;h1|h2");
 assert.deepEqual({ h: h2.handles, s: h2.sizes, any: h2.anySize }, { h: ["h1", "h2"], s: [], any: true });
 assert.equal(h2.kw[0], "box");
-assert.equal(parseUs(";;10.5"), null); // 그룹만 있고 키워드/핸들 없음
+assert.equal(parseUs(";;10.5"), null);
 
-// 직렬화 왕복 (renderPanel 이 쓰는 형식)
+// 직렬화 왕복
 for (const [line] of cases) {
   const t = parseUs(line);
   const again = parseUs(`${t.kw.join(",")},${t.sizes.join("|")}`);
   assert.deepEqual({ kw: again.kw, sizes: again.sizes }, { kw: t.kw, sizes: t.sizes }, "round-trip: " + line);
 }
-console.log(`selftest ok (${cases.length} lines x 2 copies, + round-trip)`);
+
+// 2. normSize 양쪽 일치 및 X-Large / XX-Large / One Size / 분수 모자 사이즈 검증
+const sizePairs = [
+  ["X-Large", "xl"], ["XLarge", "xl"], ["XL", "xl"],
+  ["XX-Large", "xxl"], ["XXLarge", "xxl"], ["2XL", "xxl"], ["2X-Large", "xxl"],
+  ["X-Small", "xs"], ["Small", "s"], ["Medium", "m"], ["Large", "l"],
+  ["One Size", "os"], ["OS", "os"], ["N/A", "os"],
+  ["US 10.5", "10.5"], ["10.5", "10.5"], ["7 1/2", "71/2"],
+];
+for (const [raw, expect] of sizePairs) {
+  assert.equal(normUs(raw), expect, "normUs: " + raw);
+  assert.equal(normPh(raw), expect, "normPh: " + raw);
+}
+
+// 3. delayFor(0) 경계 검증
+const mkDelay = build(us, /\/\* delay-for \*\/[\s\S]*?\n  \};\n/, "delayFor", ["CFG"]);
+const dFastZero = mkDelay({ rampAtMs: Date.now() - 1000, atcDelayMs: 10000, checkoutDelayMs: 10000, atcDelayFastMs: 0, checkoutDelayFastMs: 0 });
+assert.equal(dFastZero("atc"), 0, "fast 0ms 는 10000ms 로 튀면 안 됨");
+assert.equal(dFastZero("checkout"), 0);
+const dSlow = mkDelay({ rampAtMs: Date.now() + 60000, atcDelayMs: 10000, checkoutDelayMs: 8000, atcDelayFastMs: 0, checkoutDelayFastMs: 2500 });
+assert.equal(dSlow("atc"), 10000);
+assert.equal(dSlow("checkout"), 8000);
+const dNoRampZero = mkDelay({ rampAtMs: 0, atcDelayMs: 0, checkoutDelayMs: 0, atcDelayFastMs: 2500, checkoutDelayFastMs: 2500 });
+assert.equal(dNoRampZero("atc"), 0);
+
+// 4. myState 원격 슬롯 targets 수신 및 구형 호환 검증
+const mkMyState = build(us, /\/\* my-state \*\/[\s\S]*?\n  \}\n/, "myState", ["MARKET"]);
+const msKR = mkMyState("KR");
+const msUS = mkMyState("US");
+const stNew = { arm: true, market: "KR", ts: 200, byMarket: { KR: { arm: true, ts: 200, targets: ["box|logo;;L"] }, US: { arm: false, ts: 100, targets: [] } }, targets: ["box|logo;;L"] };
+assert.deepEqual(msKR(stNew).targets, ["box|logo;;L"]);
+assert.deepEqual(msUS(stNew).targets, []);
+const stLegacy = { arm: true, market: "KR", ts: 300, byMarket: { KR: { arm: true, ts: 300 } }, targets: ["legacy;;XL"] };
+assert.deepEqual(msKR(stLegacy).targets, ["legacy;;XL"]);
+assert.equal(msUS(stLegacy), null);
+
+// 5. computeTiming: 드랍 직전(램프) / 상주(>1h전) / 정각 직후(즉시 120ms+고속지연) / 평상시
+const computeTiming = build(ph, /\/\* compute-timing \*\/[\s\S]*?\n\}/, "computeTiming")();
+const NOW = 1_700_000_000_000;
+const tPre30m = computeTiming(NOW, NOW + 1800e3, 2500, 2500, 10000, 25, false);
+assert.equal(tPre30m.atcDelayMs, 10000);
+assert.equal(tPre30m.rampAtMs, NOW + 1800e3 - 15000);
+const tStandby3h = computeTiming(NOW, NOW + 3 * 3600e3, 2500, 2500, 10000, 25, true);
+assert.equal(tStandby3h.atcDelayMs, 10000);
+assert.equal(tStandby3h.rampAtMs, NOW + 3 * 3600e3 - 15000);
+const tPost5m = computeTiming(NOW, NOW + 7 * 86400e3 - 300e3, 0, 0, 10000, 25, false);
+assert.equal(tPost5m.atcDelayMs, 0, "드랍 직후 재실행은 10초 램프 금지");
+assert.equal(tPost5m.rampAtMs, NOW, "드랍 직후 재실행은 즉시 120ms 고속폴링 유지");
+const tMidWeek = computeTiming(NOW, NOW + 3 * 86400e3, 0, 1500, 10000, 25, false);
+assert.equal(tMidWeek.atcDelayMs, 0);
+assert.equal(tMidWeek.rampAtMs, 0);
+
+// 6. armWithScript standby:false, preload iframe top-guard, document-start configFromHash, US PayPal/Submit 가드
+assert.match(ph, /function armWithScript\(\)[\s\S]*?standby:\s*false/);
+assert.match(us, /if \(window !== window\.top\) return;/);
+assert.match(us, /const fromPanel = configFromHash\(\);[\s\S]*?if \(location\.pathname\.startsWith\("\/checkouts\/"\)\)/);
+assert.match(us, /wallet=PAY_WITH_PAYPAL/);
+assert.match(ph, /async function checkout\(it, v, autoSubmit, shouldAbort\)[\s\S]*?const hash = "#cop="[\s\S]*?withBuyer !== baseCart/);
+assert.match(ph, /await checkout\(it, v, true, \(\) => gen !== S\.watchGen\);/);
+
+// 7. SUBMIT_RE: 숨은 단독 "Submit" 및 Express 지갑("Pay with Shop Pay") 거부, 실제 결제 버튼 허용
+const subRe = build(us, /\/\* submit-re \*\/\n[^\n]+/, "SUBMIT_RE")();
+assert.equal(subRe.test("Submit"), false, "단독 Submit 숨은 버튼에 걸리면 안 됨");
+assert.equal(subRe.test("주문 요약"), false, "한국어 주문 요약 버튼에 걸리면 안 됨");
+assert.equal(subRe.test("Pay with Shop Pay"), false, "Express 지갑 버튼에 걸리면 안 됨");
+assert.equal(subRe.test("Pay with Google Pay"), false);
+assert.equal(subRe.test("process payment$70.00"), true);
+assert.equal(subRe.test("Pay now"), true);
+assert.equal(subRe.test("결제하기"), true);
+
+// 8. selectZone / zoneMatches: 대소문자/풀네임("de", "DE", "Delaware") 매칭 + 목록 외 값 거부
+const mkZone = build(us, /\/\* zone-select \*\/[\s\S]*?function selectZone[\s\S]*?\n  \}\n/, "{ selectZone, zoneMatches }", ["setNative"]);
+const fakeSel = { value: "", options: [{ value: "CA", text: "California" }, { value: "DE", text: "Delaware" }, { value: "NY", text: "New York" }] };
+const { selectZone, zoneMatches } = mkZone((el, v) => { el.value = v; });
+assert.equal(selectZone(fakeSel, "de"), true);
+assert.equal(fakeSel.value, "DE");
+assert.equal(zoneMatches(fakeSel, "Delaware"), true);
+fakeSel.value = "";
+assert.equal(zoneMatches(fakeSel, "DE"), false);
+assert.equal(selectZone(fakeSel, "Delaware"), true);
+assert.equal(fakeSel.value, "DE");
+assert.equal(selectZone(fakeSel, "KR-11"), false, "목록에 없는 주 코드로 기존 선택을 덮어쓰면 안 됨");
+assert.equal(fakeSel.value, "DE");
+
+// 9. shippingAutoSelected: US 단일 Standard $10 통과, 로딩/오류/프로모션/미선택 라디오 거부
+const shipAuto = build(us, /\/\* ship-auto \*\/[\s\S]*?\n  \}\n/, "shippingAutoSelected")();
+const mkBox = ({ txt = "", busy = false, checked = false, radios = 0 }) => ({
+  textContent: txt,
+  closest: (s) => (busy && s.includes("aria-busy") ? {} : null),
+  querySelector: (s) => {
+    if (busy && s.includes("aria-busy")) return {};
+    if (checked && s.includes("checked")) return {};
+    return null;
+  },
+  querySelectorAll: () => Array.from({ length: radios }, () => ({})),
+});
+assert.equal(shipAuto(mkBox({ txt: "Choose a shipping method Standard $10.00" })), true);
+assert.equal(shipAuto(mkBox({ txt: "Choose a shipping method Standard $10.00", busy: true })), false);
+assert.equal(shipAuto(mkBox({ txt: "Standard shipping is not available for this address" })), false);
+assert.equal(shipAuto(mkBox({ txt: "Free shipping over $250" })), false);
+assert.equal(shipAuto(mkBox({ txt: "Enter your shipping address to view available shipping methods." })), false);
+assert.equal(shipAuto(mkBox({ txt: "Standard $10.00", radios: 2, checked: false })), false);
+assert.equal(shipAuto(mkBox({ txt: "Standard $10.00", radios: 2, checked: true })), true);
+
+// 10. findShipOption: 바깥 wrapper div 대신 실제 radio 우선 선택
+const findShipOpt = build(us, /\/\* ship-pick \*\/[\s\S]*?\n  \}\n/, "findShipOption")();
+const radioA = { id: "r1", offsetParent: {}, textContent: "", closest: () => ({ textContent: "Standard $10.00" }) };
+const outerDiv = { id: "outer", offsetParent: {}, textContent: "Standard $10.00", contains: (x) => x === innerDiv };
+const innerDiv = { id: "inner", offsetParent: {}, textContent: "Standard $10.00", contains: () => false };
+assert.equal(findShipOpt({ querySelectorAll: (s) => s.includes("radio") ? [radioA] : [outerDiv, innerDiv] }), radioA);
+assert.equal(findShipOpt({ querySelectorAll: (s) => s.includes("radio") ? [] : [outerDiv, innerDiv] }), innerDiv);
+
+// 11. findPaypalBtn: disabled 버튼 및 shadow disabled 버튼은 클릭하지 않고 null 반환
+const findPp = build(us, /\/\* paypal-btn \*\/[\s\S]*?\n  \}\n/, "findPaypalBtn")();
+const mkBtn = (disabled, ariaDisabled) => ({ disabled, getAttribute: (k) => (k === "aria-disabled" ? ariaDisabled : null) });
+const disDirect = mkBtn(true, null);
+const enDirect = mkBtn(false, null);
+const disInner = mkBtn(true, null);
+const enInner = mkBtn(false, null);
+const pbDis = { disabled: false, getAttribute: () => null, shadowRoot: { querySelector: () => disInner } };
+const pbEn = { disabled: false, getAttribute: () => null, shadowRoot: { querySelector: () => enInner } };
+assert.equal(findPp({ querySelector: (s) => s.includes("process payment") ? disDirect : enDirect }), null, "disabled direct 버튼이면 폴백 금지");
+assert.equal(findPp({ querySelector: (s) => s.includes("process payment") ? enDirect : null }), enDirect);
+assert.equal(findPp({ querySelector: (s) => s === "paypal-button" ? pbDis : null }), null, "disabled shadow 버튼이면 호스트 클릭 금지");
+assert.equal(findPp({ querySelector: (s) => s === "paypal-button" ? pbEn : null }), enInner);
+
+// 12. panel-helper.user.js 구문 + /checkouts/cn/ 팝업 + 마켓별 hydrate 체크
+const helper = fs.readFileSync("dist/panel-helper.user.js", "utf8");
+new Function(helper);
+assert.match(helper, /\/checkouts\/cn\//);
+assert.match(helper, /getElementById\("mUS"\)\?\.classList\.contains\("on"\)/);
+
+console.log(`selftest ok (${cases.length} target cases, ${sizePairs.length} sizes, delayFor, myState, timing, US checkout/PayPal/shipping/helper guards, panel syntax)`);

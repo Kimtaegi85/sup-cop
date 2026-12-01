@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sup-Cop panel: checkout as popup + 미정 + 새로고침 보존
 // @namespace    aside.supreme.cop
-// @version      2.5.0
+// @version      2.6.0
 // @description  체크아웃 버튼을 팝업으로, 빈 칸은 미정으로, 새로고침 시 저장값 유지
 // @match        https://kimtaegi85.github.io/sup-cop/*
 // @run-at       document-start
@@ -13,7 +13,7 @@
   const origOpen = window.open;
   window.open = function (url, name, feat) {
     try {
-      if (typeof url === "string" && url.indexOf("/cart/") !== -1) {
+      if (typeof url === "string" && (url.indexOf("/cart/") !== -1 || url.indexOf("/checkouts/cn/") !== -1)) {
         return origOpen.call(window, url, "copcheckout", "popup,width=1020,height=960,left=140,top=40");
       }
     } catch (e) {}
@@ -53,17 +53,18 @@
     return rawSet.call(this, k, v);
   };
 
-  /* 3) 새로고침 후 저장값을 폼에 복원 */
+  /* 3) 새로고침 후 저장값을 현재 선택 마켓 기준으로 폼에 복원 */
   const hydrate = () => {
     try {
+      const mk = document.getElementById("mUS")?.classList.contains("on") ? "US" : "KR";
       const j = JSON.parse(rawGet.call(localStorage, LSKEY) || "{}");
-      const map = Object.assign({}, j.m && j.m.KR, j.p && j.p.KR);
+      const map = Object.assign({}, j.m && j.m[mk], j.p && j.p[mk]);
       for (const k of Object.keys(map)) {
         const el = document.getElementById(k);
         if (el && !el.value && map[k]) el.value = map[k];
       }
       const tEl = document.getElementById("targets");
-      const tg = j.targets && j.targets.KR;
+      const tg = j.targets && j.targets[mk];
       if (tEl && !tEl.value && tg) tEl.value = tg;
     } catch (e) {}
   };
