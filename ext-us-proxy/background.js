@@ -84,12 +84,29 @@ function buildPac(parsedList) {
     : "PROXY 127.0.0.1:9";
   return [
     "function FindProxyForURL(url, host) {",
-    '  if (host === "us.supreme.com" || dnsDomainIs(host, ".us.supreme.com") || host === "us-production.myshopify.com" || host === "hcaptcha.com" || dnsDomainIs(host, ".hcaptcha.com")) {',
+    '  if (host === "us.supreme.com" || dnsDomainIs(host, ".us.supreme.com") || host === "us-production.myshopify.com" || host === "hcaptcha.com" || dnsDomainIs(host, ".hcaptcha.com") || host === "challenges.cloudflare.com") {',
     `    return "${route}";`,
     "  }",
     '  return "DIRECT";',
     "}",
   ].join("\n");
+}
+
+function setWebRtcProtection(enabled) {
+  if (typeof chrome === "undefined" || !chrome.privacy || !chrome.privacy.network || !chrome.privacy.network.webRTCIPHandlingPolicy) {
+    return;
+  }
+  if (enabled) {
+    chrome.privacy.network.webRTCIPHandlingPolicy.set(
+      { value: "disable_non_proxied_udp" },
+      () => { void chrome.runtime.lastError; }
+    );
+  } else {
+    chrome.privacy.network.webRTCIPHandlingPolicy.clear(
+      {},
+      () => { void chrome.runtime.lastError; }
+    );
+  }
 }
 
 function applyProxy(cfg) {
@@ -99,11 +116,13 @@ function applyProxy(cfg) {
   const on = cfg.enabled !== false && parsed.length > 0;
   chrome.proxy.settings.get({ incognito: false }, (details) => {
     if (chrome.runtime.lastError) {
+      setWebRtcProtection(false);
       setBadge("ERR", "#f59e0b");
       return;
     }
     const loc = details && details.levelOfControl;
     if (loc === "controlled_by_other_extensions" || loc === "not_controllable") {
+      setWebRtcProtection(false);
       setBadge("ERR", "#f59e0b");
       return;
     }
@@ -112,10 +131,16 @@ function applyProxy(cfg) {
         scope: "regular",
         value: { mode: "pac_script", pacScript: { data: buildPac(parsed) } },
       }, () => {
-        if (chrome.runtime.lastError) setBadge("ERR", "#f59e0b");
-        else setBadge("US", "#10b981");
+        if (chrome.runtime.lastError) {
+          setWebRtcProtection(false);
+          setBadge("ERR", "#f59e0b");
+        } else {
+          setWebRtcProtection(true);
+          setBadge("US", "#10b981");
+        }
       });
     } else {
+      setWebRtcProtection(false);
       chrome.proxy.settings.clear({ scope: "regular" }, () => {
         if (chrome.runtime.lastError) setBadge("ERR", "#f59e0b");
         else if (cfg.enabled !== false && !parsed.length) setBadge("ERR", "#f59e0b");

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Supreme Drop Cop (KR/US)
 // @namespace    aside.supreme.cop
-// @version      4.9.2
+// @version      4.9.3
 // @description  슈프림 드랍 감지 -> 사이즈 선택 -> 카트 담기 -> 체크아웃 자동입력 (KR Global-e / US Shopify)
 // @match        https://shop.supreme.com/*
 // @match        https://us.supreme.com/*
@@ -79,7 +79,7 @@
     atcDelayMs: 350,      // 감지 직후 담기 지연 (preloadMs 와 겹침)
     checkoutDelayMs: 350, // 담기 후 /checkout 큐 진입 지연
     minSubmitMs: 2200,    // 체크아웃 페이지 최소 체류(ms, <2초 제출 항봇/ghost 방어)
-    preload: true,        // 담기 전에 상품 페이지를 숨은 iframe 으로 먼저 열어 픽셀/쿠키를 태운다 (Safe Preload 흉내)
+    preload: false,       // 숨은 iframe(/products/*) 기본 비활성 (실제 Chrome 세션 보유로 불필요 중복요청 방지)
     preloadMs: 450,
     standby: false,       // ARM 없이 트리거만 대기
     remote: false,        // 휴대폰 트리거 감시
@@ -91,7 +91,7 @@
     checkoutDelayFastMs: 350,
     jitter: 0.25,
     mcpFallback: true,
-    cfgVer: 4,
+    cfgVer: 5,
   };
 
   const LS = "supremeCopCfg.v2." + MARKET;
@@ -102,7 +102,7 @@
     try {
       const raw = JSON.parse(localStorage.getItem(LS) || "{}");
       const c = Object.assign({}, DEFAULT_CFG, raw);
-      // v4.7 이전 기본값(200/120/2500/700) 및 v4.9.1 이전 900ms 기본값만 1회 안전 마이그레이션
+      // v4.7 이전 기본값(200/120/2500/700), v4.9.1 이전 900ms, v4.9.3 이전 preload:true 안전 마이그레이션
       if ((raw.cfgVer || 0) < 3) {
         if (c.pollMs === 200) c.pollMs = DEFAULT_CFG.pollMs;
         if (c.pollFastMs === 120) c.pollFastMs = DEFAULT_CFG.pollFastMs;
@@ -113,7 +113,8 @@
         if (c.preloadMs === 700) c.preloadMs = DEFAULT_CFG.preloadMs;
       }
       if ((raw.cfgVer || 0) < 4 && c.pollFastMs === 900) c.pollFastMs = DEFAULT_CFG.pollFastMs;
-      c.cfgVer = 4;
+      if ((raw.cfgVer || 0) < 5 && c.preload === true) c.preload = false;
+      c.cfgVer = 5;
       return c;
     } catch (e) {
       return Object.assign({}, DEFAULT_CFG);
@@ -1901,7 +1902,7 @@
     notifyCaptcha(true, contextLabel);
     beep(3);
     tgSend(`[${MARKET}] ${contextLabel} CAPTCHA/Checkpoint 감지 — 수동 해결 필요`);
-    await waitUntil(() => !hasCaptcha(), 180000, 300);
+    await waitUntil(() => !hasCaptcha(), 300000, 300);
     notifyCaptcha(false, contextLabel);
     if (!hasCaptcha()) {
       log("CAPTCHA 해결 확인 — 진행 재개", "ok");
@@ -1915,7 +1916,9 @@
   async function runCheckoutFill() {
     let chkStart = Date.now();
     log("체크아웃 자동입력 시작 (" + MARKET + ")");
-    if (hasCaptcha()) {
+    if (!hasCaptcha()) {
+      notifyCaptcha(false, "복귀");
+    } else {
       const ok = await waitCaptchaClear("체크아웃 진입");
       if (!ok) return;
       chkStart = Date.now();
@@ -1956,24 +1959,32 @@
     }
     const payP = selectPayment();
 
-    // 기본 연락처/이름 병렬 입력
-    const fillContact = () => Promise.all([
-      stick('input[name="email"]:not([id^="autofill_"]):not([type="hidden"])', p.email),
-      stick(() => findShip("lastName"), p.lastName),
-      stick(() => findShip("firstName"), p.firstName),
-      stick(() => findShip("phone"), MARKET === "US" ? p.phone : (p.phone || "").replace(/^0/, "")),
-    ]);
+    const fieldPause = () => sleep(30 + Math.floor(Math.random() * 35));
+
+    // 기본 연락처/이름 순차 입력 (필드 간 자연스러운 간격으로 0ms 동시입력 텔레메트리 회피)
+    const fillContact = async () => {
+      const wantPhone = MARKET === "US" ? p.phone : (p.phone || "").replace(/^0/, "");
+      const fields = [
+        ['input[name="email"]:not([id^="autofill_"]):not([type="hidden"])', p.email],
+        [() => findShip("lastName"), p.lastName],
+        [() => findShip("firstName"), p.firstName],
+        [() => findShip("phone"), wantPhone],
+      ];
+      for (const [sel, val] of fields) {
+        if (!val) continue;
+        await stick(sel, val);
+        await fieldPause();
+      }
+    };
     await fillContact();
 
     // 주소 입력: postalCode -> city -> zone -> address1 -> address2
     const fillAddr = async () => {
-      await Promise.all([
-        stick(() => findShip("postalCode"), p.postalCode),
-        stick(() => findShip("city"), p.city),
-      ]);
+      if (p.postalCode) { await stick(() => findShip("postalCode"), p.postalCode); await fieldPause(); }
+      if (p.city) { await stick(() => findShip("city"), p.city); await fieldPause(); }
       if (p.zone) {
         const z = await waitFor(() => findShip("zone"), 2000);
-        if (z) { selectZone(z, p.zone); await sleep(100); }
+        if (z) { selectZone(z, p.zone); await sleep(100); await fieldPause(); }
       }
       if (p.address1) {
         let a1 = await waitFor(() => findShip("address1"), 3000);
@@ -1984,6 +1995,7 @@
             setNative(a1, p.address1, true);
             await sleep(150);
           }
+          await fieldPause();
         }
       }
       if (p.address2) await stick(() => findShip("address2"), p.address2, 2, 1000);
@@ -2083,7 +2095,9 @@
       log(okPaypal ? "PayPal 결제창 열림" : "PayPal 결제 버튼 못 찾음 — 하단 버튼 직접 클릭", okPaypal ? "q" : "err");
       beep(3);
       tgSend(okPaypal ? `[${MARKET}] PayPal 결제창 열림 — 승인 대기` : `[${MARKET}] PayPal 버튼 자동클릭 실패 — 수동 클릭 필요`);
-      try { sessionStorage.removeItem("cop.onceAutoSubmit"); } catch (e) {}
+      if (okPaypal === true) {
+        try { sessionStorage.removeItem("cop.onceAutoSubmit"); } catch (e) {}
+      }
       return; // PayPal 선택 시 메인 CTA 는 DOM 에서 사라지므로 숨은 Submit 버튼으로 넘어가지 않는다
     }
     if (document.getElementById("payment-tiles-creditCards")?.checked) {
@@ -2095,25 +2109,36 @@
       return bs.length ? bs : null;
     }, 10000, 100);
     if (!cands || !cands.length) { log("결제 버튼 못 찾음", "err"); tgSend(`[${MARKET}] 결제 버튼 못 찾음`); return; }
-    try { sessionStorage.removeItem("cop.onceAutoSubmit"); } catch (e) {}
+    /* submit-guard */
+    let submitInFlight = false;
     for (const b of cands) {
+      if (submitInFlight) return;
       if (hasCaptcha()) {
+        submitInFlight = false;
         const ok = await waitCaptchaClear("결제 제출 중");
         if (!ok) return;
       }
+      if (b.disabled || b.getAttribute("aria-busy") === "true" || b.getAttribute("aria-disabled") === "true") continue;
+      submitInFlight = true;
       b.click();
       log("결제 클릭: " + b.textContent.trim().slice(0, 20), "q");
       tgSend(`[${MARKET}] 결제 클릭: ${b.textContent.trim().slice(0, 30)}`);
       beep(3);
       await sleep(1500);
-      if (!location.pathname.startsWith("/checkouts/")) return;
-      if (hasCaptcha()) {
-        await waitCaptchaClear("결제 후");
+      const leftCheckout = !location.pathname.startsWith("/checkouts/") || /\/thank[_-]you(\/|$)/i.test(location.pathname);
+      if (b.disabled || b.getAttribute("aria-busy") === "true" || leftCheckout || hasCaptcha()) {
+        if (leftCheckout && !/^\/(checkpoint|challenge)(\/|$)/.test(location.pathname)) {
+          try { sessionStorage.removeItem("cop.onceAutoSubmit"); } catch (e) {}
+        }
+        if (hasCaptcha()) {
+          await waitCaptchaClear("결제 후");
+        }
         return;
       }
       const errEl = [...document.querySelectorAll('[role="alert"],[aria-live="assertive"]')].find((e) => e.offsetParent && e.textContent.trim());
       if (errEl) { log("결제 오류: " + errEl.textContent.trim().slice(0, 120), "err"); beep(3); }
     }
+    /* /submit-guard */
   }
 
   /* ---------------- 텔레그램 원격 (선택) ---------------- */
@@ -2253,7 +2278,10 @@
   const fromPanel = configFromHash();
 
   if (location.pathname.startsWith("/checkouts/")) {
-    if (!fromPanel) {
+    const isThankYou = /\/thank[_-]you(\/|$)/i.test(location.pathname);
+    if (isThankYou) {
+      try { sessionStorage.removeItem("cop.onceAutoSubmit"); } catch (e) {}
+    } else if (!fromPanel) {
       try {
         const once = sessionStorage.getItem("cop.onceAutoSubmit");
         if (once !== null) CFG.autoSubmit = once === "1";
@@ -2262,6 +2290,11 @@
     const boot2 = () => {
       if (isRawJsonPage()) return;
       renderPanel();
+      if (isThankYou) {
+        notifyCaptcha(false, "완료");
+        log("주문 완료 페이지 — 입력 종료", "ok");
+        return;
+      }
       log("체크아웃 페이지 감지 — ARM 가능");
       startTg();
       runCheckoutFill();
@@ -2289,7 +2322,10 @@
     return;
   }
 
-  // 스토어프론트
+  // 스토어프론트 (/cart 라우트가 아닌 비-체크아웃·비-체크포인트 페이지 도달 시 일회성 autoSubmit 플래그 정리)
+  if (!location.pathname.startsWith("/cart/") && location.pathname !== "/cart") {
+    try { sessionStorage.removeItem("cop.onceAutoSubmit"); } catch (e) {}
+  }
   const boot = () => {
     if (isRawJsonPage()) return;
     renderPanel();

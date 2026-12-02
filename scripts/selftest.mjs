@@ -242,15 +242,22 @@ assert.equal(pCustom.delay.pollFast, 900, "v3 에서 사용자가 직접 설정�
 assert.equal(pCustom.presets.US.DE.m.zone, "DE", "저장된 presets 보존");
 
 const loadCfgFn = build(us, /\/\* load-cfg \*\/[\s\S]*?\n  \}\n/, "loadCfg", ["DEFAULT_CFG", "LS", "localStorage"]);
-const DEF_US = { pollMs: 8000, pollFastMs: 1500, atcDelayMs: 350, checkoutDelayMs: 350, atcDelayFastMs: 350, checkoutDelayFastMs: 350, preloadMs: 450, minSubmitMs: 2200, cfgVer: 4 };
-const uMig = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ pollMs: 200, pollFastMs: 120, atcDelayMs: 2500, checkoutDelayMs: 2500, atcDelayFastMs: 0, checkoutDelayFastMs: 0, preloadMs: 700 }) })();
-assert.deepEqual({ pollMs: uMig.pollMs, pollFastMs: uMig.pollFastMs, atc: uMig.atcDelayMs, chk: uMig.checkoutDelayMs, pre: uMig.preloadMs, ver: uMig.cfgVer },
-  { pollMs: 8000, pollFastMs: 1500, atc: 350, chk: 350, pre: 450, ver: 4 });
-const uMigV3 = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ cfgVer: 3, pollFastMs: 900 }) })();
-assert.equal(uMigV3.pollFastMs, 1500, "v3 기본값 900ms 는 v4 1500ms 로 1회 마이그레이션");
+const DEF_US = { pollMs: 8000, pollFastMs: 1500, atcDelayMs: 350, checkoutDelayMs: 350, atcDelayFastMs: 350, checkoutDelayFastMs: 350, preload: false, preloadMs: 450, minSubmitMs: 2200, cfgVer: 5 };
+const uMig = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ pollMs: 200, pollFastMs: 120, atcDelayMs: 2500, checkoutDelayMs: 2500, atcDelayFastMs: 0, checkoutDelayFastMs: 0, preload: true, preloadMs: 700 }) })();
+assert.deepEqual({ pollMs: uMig.pollMs, pollFastMs: uMig.pollFastMs, atc: uMig.atcDelayMs, chk: uMig.checkoutDelayMs, preload: uMig.preload, pre: uMig.preloadMs, ver: uMig.cfgVer },
+  { pollMs: 8000, pollFastMs: 1500, atc: 350, chk: 350, preload: false, pre: 450, ver: 5 });
+const uMigV3 = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ cfgVer: 3, pollFastMs: 900, preload: true }) })();
+assert.equal(uMigV3.pollFastMs, 1500, "v3 기본값 900ms 는 v4+ 1500ms 로 1회 마이그레이션");
+assert.equal(uMigV3.preload, false, "v3 preload:true 는 v5 기본 preload:false 로 마이그레이션");
+const uMigV4 = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ cfgVer: 4, preload: true }) })();
+assert.equal(uMigV4.preload, false, "v4 preload:true 는 v5 에서 preload:false 로 1회 마이그레이션");
+assert.equal(uMigV4.cfgVer, 5);
 const uCustom = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ cfgVer: 4, pollMs: 200, pollFastMs: 900, atcDelayMs: 2500 }) })();
 assert.equal(uCustom.pollMs, 200, "v4 사용자 커스텀 pollMs 는 유지");
 assert.equal(uCustom.pollFastMs, 900, "v4 사용자 커스텀 pollFastMs 는 유지");
+const uCustomV5 = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ cfgVer: 5, preload: true, pollMs: 200, pollFastMs: 900 }) })();
+assert.equal(uCustomV5.preload, true, "v5 사용자가 명시적으로 켠 preload:true 는 유지");
+assert.equal(uCustomV5.pollMs, 200);
 
 // 14. 패널 보안/프로토콜 가드: innerHTML 0건, strict postMessage origin, syncOnly 페이로드, 필수 ID 보존
 assert.equal(/\.\s*innerHTML\s*=/.test(ph), false, "panel.src.html 에 innerHTML 대입 금지 (XSS 방지)");
@@ -262,9 +269,15 @@ for (const reqId of ["mKR", "mUS", "geo", "pollStat", "btnLock", "btnScript", "s
   assert.ok(ph.includes(`id="${reqId}"`), `panel.src.html 필수 ID 누락: ${reqId}`);
 }
 
-// 15. supreme-cop.latest.user.js v4.9.2: syncOnly/checkout 가드 + 원격 6초 self-disarm 방지 + captcha 포커스/알림 + address2 보존 + nextDropUtc 정밀도
-assert.match(us, /@version\s+4\.9\.2/);
+// 15. supreme-cop.latest.user.js v4.9.3: syncOnly/checkout 가드 + 원격 6초 self-disarm 방지 + captcha 복귀/5분대기 + single-submit + preload 기본 off + address2/nextDropUtc
+assert.match(us, /@version\s+4\.9\.3/);
+assert.match(us, /preload:\s*false/);
+assert.match(us, /cfgVer:\s*5/);
 assert.match(us, /function notifyCaptcha\(/);
+assert.match(us, /waitUntil\(\(\) => !hasCaptcha\(\), 300000, 300\)/);
+assert.match(us, /if \(!hasCaptcha\(\)\)\s*\{\s*notifyCaptcha\(false, "복귀"\)/);
+assert.match(us, /sleep\(30 \+ Math\.floor\(Math\.random\(\) \* 35\)\)/);
+assert.match(us, /if \(okPaypal === true\)/);
 assert.match(us, /ev\.origin !== "https:\/\/checkout\.pci\.shopifyinc\.com"/);
 assert.match(us, /ev\.origin !== "https:\/\/checkout\.shopify\.com"/);
 assert.match(us, /PARENT_ORIGIN_RE\.test\(ev\.origin\)/);
@@ -344,6 +357,97 @@ const hasCap = build(us, /\/\* captcha-detect \*\/[\s\S]*?\n  \}\n/, "hasCaptcha
 assert.equal(hasCap({ querySelector: () => null }, "/checkpoint"), true);
 assert.equal(hasCap({ querySelector: (s) => (s.includes("hcaptcha") ? {} : null) }, "/checkouts/cn/1"), true);
 assert.equal(hasCap({ querySelector: () => null }, "/checkouts/cn/1"), false);
+
+// 15d. v4.9.3: notifyCaptcha(false, "복귀") + submitInFlight/aria-busy 단일제출 가드 + /checkpoint 에서 cop.onceAutoSubmit 보존
+{
+  const notifyFn = build(us, /let captchaTitleIv[\s\S]*?function notifyCaptcha[\s\S]*?\n  \}\n/, "notifyCaptcha", [
+    "window", "document", "location", "MARKET",
+  ]);
+  const capMsgs = [];
+  const runNotify = notifyFn(
+    { opener: { closed: false, postMessage: (m, orig) => capMsgs.push({ m, orig }) } },
+    { title: "Checkout" },
+    { pathname: "/checkouts/cn/abc" },
+    "US",
+  );
+  runNotify(false, "복귀");
+  assert.equal(capMsgs.length, 1);
+  assert.equal(capMsgs[0].m.__cop, "cop-captcha");
+  assert.equal(capMsgs[0].m.active, false);
+  assert.equal(capMsgs[0].m.label, "복귀");
+  assert.equal(capMsgs[0].orig, "https://kimtaegi85.github.io");
+
+  const subGuardMatch = us.match(/\/\* submit-guard \*\/[\s\S]*?\/\* \/submit-guard \*\//);
+  assert.ok(subGuardMatch, "submit-guard 블록 추출 실패");
+  const mkSubmitGuard = new Function(
+    "cands", "hasCaptcha", "waitCaptchaClear", "log", "tgSend", "beep", "sleep", "location", "sessionStorage", "document", "MARKET",
+    `return (async () => {\n${subGuardMatch[0]}\n})();`,
+  );
+  const mkBtnSim = (text, onClick) => {
+    const attrs = {};
+    return {
+      textContent: text,
+      disabled: false,
+      clicks: 0,
+      getAttribute: (k) => attrs[k] ?? null,
+      setAttribute: (k, v) => { attrs[k] = v; },
+      click() { this.clicks++; if (onClick) onClick(this); },
+    };
+  };
+  const runGuard = async ({ b1Hook, b2Hook, capSeq = [], startPath = "/checkouts/cn/abc", waitOk = true }) => {
+    const store = { "cop.onceAutoSubmit": "1" };
+    const loc = { pathname: startPath };
+    let capIdx = 0;
+    const hasCapSim = () => {
+      if (capIdx < capSeq.length) return capSeq[capIdx++];
+      return /^\/(checkpoint|challenge)(\/|$)/.test(loc.pathname);
+    };
+    const b1 = mkBtnSim("Pay now", (self) => b1Hook && b1Hook(self, loc));
+    const b2 = mkBtnSim("Pay now 2", (self) => b2Hook && b2Hook(self, loc));
+    await mkSubmitGuard(
+      [b1, b2],
+      hasCapSim,
+      async () => waitOk,
+      () => {}, () => {}, () => {},
+      async () => {},
+      loc,
+      { removeItem: (k) => { delete store[k]; }, getItem: (k) => store[k] ?? null },
+      { querySelectorAll: () => [] },
+      "US",
+    );
+    return { b1, b2, store, loc };
+  };
+
+  // Case A: 클릭 후 aria-busy="true" -> 두 번째 버튼 클릭 안 함 + checkout 내에서는 onceAutoSubmit 유지
+  const rBusy = await runGuard({ b1Hook: (b) => b.setAttribute("aria-busy", "true") });
+  assert.equal(rBusy.b1.clicks, 1);
+  assert.equal(rBusy.b2.clicks, 0, "aria-busy 상태면 후속 버튼 클릭 금지");
+  assert.equal(rBusy.store["cop.onceAutoSubmit"], "1");
+
+  // Case B: 클릭 후 /checkpoint 리다이렉트 -> cop.onceAutoSubmit 보존
+  const rChk = await runGuard({ b1Hook: (_b, loc) => { loc.pathname = "/checkpoint"; } });
+  assert.equal(rChk.b1.clicks, 1);
+  assert.equal(rChk.b2.clicks, 0);
+  assert.equal(rChk.store["cop.onceAutoSubmit"], "1", "/checkpoint 리다이렉트 시 cop.onceAutoSubmit 보존 필수");
+
+  // Case C: 클릭 후 /checkouts/cn/abc/thank_you 또는 /thank_you -> cop.onceAutoSubmit 제거
+  const rTy1 = await runGuard({ b1Hook: (_b, loc) => { loc.pathname = "/checkouts/cn/abc/thank_you"; } });
+  assert.equal(rTy1.b1.clicks, 1);
+  assert.equal(rTy1.store["cop.onceAutoSubmit"], undefined, "thank_you 도달 시 cop.onceAutoSubmit 제거");
+  const rTy2 = await runGuard({ b1Hook: (_b, loc) => { loc.pathname = "/thank_you"; } });
+  assert.equal(rTy2.store["cop.onceAutoSubmit"], undefined, "비-체크아웃 주문완료 경로 시 cop.onceAutoSubmit 제거");
+
+  // Case D: 버튼이 busy/disabled 가 아니어도 submitInFlight 가 중복 클릭 차단
+  const rDup = await runGuard({});
+  assert.equal(rDup.b1.clicks, 1);
+  assert.equal(rDup.b2.clicks, 0, "submitInFlight 가 동일 런 내 2번째 버튼 클릭 차단");
+
+  // Case E: 제출 전 캡차 타임아웃 시 0클릭 + cop.onceAutoSubmit 보존
+  const rCapFail = await runGuard({ capSeq: [true], waitOk: false });
+  assert.equal(rCapFail.b1.clicks, 0);
+  assert.equal(rCapFail.b2.clicks, 0);
+  assert.equal(rCapFail.store["cop.onceAutoSubmit"], "1");
+}
 
 const nextDropUs = build(us, /\/\* next-drop-utc \*\/[\s\S]*?\n  \}\n/, "nextDropUtc")();
 {

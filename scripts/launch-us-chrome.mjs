@@ -1,6 +1,6 @@
 // US 슈프림 전용 격리 미니 Chrome 런처 (macOS / Windows 공용)
 // - OS 시스템 프록시 전혀 안 건드림 (다른 앱·브라우저 인터넷 영향 0%)
-// - 인메모리 data: PAC 으로 us.supreme.com / us-production.myshopify.com 만 US 프록시 경유, paypal.com 포함 나머지 100% DIRECT
+// - 인메모리 data: PAC 으로 us.supreme.com / us-production.myshopify.com / hcaptcha.com / challenges.cloudflare.com 만 US 프록시 경유, paypal.com 포함 나머지 100% DIRECT
 // - 실행 전 살아있는 US 프록시 자동 검증 (죽었으면 --scan 자동 폴백), 전용 프로필(~/.sup-cop-chrome)로 AdGuard·CDP 간섭 제거
 //
 // 사용법:
@@ -107,7 +107,7 @@ function buildInlinePac(proxies) {
   const route = proxies.map((p) => `PROXY ${p}`).join("; ") + "; PROXY 127.0.0.1:9";
   const js = [
     "function FindProxyForURL(url, host) {",
-    '  if (host === "us.supreme.com" || dnsDomainIs(host, ".us.supreme.com") || host === "us-production.myshopify.com") {',
+    '  if (host === "us.supreme.com" || dnsDomainIs(host, ".us.supreme.com") || host === "us-production.myshopify.com" || host === "hcaptcha.com" || dnsDomainIs(host, ".hcaptcha.com") || host === "challenges.cloudflare.com") {',
     `    return "${route}";`,
     "  }",
     '  return "DIRECT";',
@@ -206,7 +206,7 @@ const chromeArgs = [
 console.log("\n[sup-cop US 미니 Chrome]");
 console.log("  Chrome :", chrome);
 console.log("  Profile:", PROFILE_DIR, hasTm ? "(Tampermonkey 설치됨)" : "(최초 1회 Tampermonkey 설치 필요)");
-console.log("  US Proxy (us.supreme.com / us-production.myshopify.com 전용):", proxies.join(" -> "));
+console.log("  US Proxy (us.supreme.com / us-production.myshopify.com / hcaptcha.com / challenges.cloudflare.com 전용):", proxies.join(" -> "));
 console.log("  나머지 (paypal.com · shop.supreme.com · 전체 인터넷): DIRECT");
 if (!hasTm) {
   console.log("\n[최초 1회 세팅 안내]");
