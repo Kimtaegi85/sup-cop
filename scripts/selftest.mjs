@@ -229,34 +229,42 @@ const runPanelBoot = (stored) => new Function("LS", "localStorage", panelBootM[0
 );
 const pFresh = runPanelBoot(null);
 assert.equal(pFresh.delay.atc, 350);
+assert.equal(pFresh.delay.pollFast, 1500);
 assert.equal(pFresh.delay.minSubmit, 2200);
 assert.deepEqual(pFresh.presets, { KR: {}, US: {} }, "신규 부팅 시 presets 기본 객체 초기화");
-const pMig = runPanelBoot(JSON.stringify({ delay: { atc: 2500, chk: 2500, jit: 25 } }));
+const pMig = runPanelBoot(JSON.stringify({ delay: { atc: 2500, chk: 2500, pollFast: 900, jit: 25 } }));
 assert.equal(pMig.delay.atc, 350, "구버전 2500/2500 기본값은 350/350 으로 1회 마이그레이션");
 assert.equal(pMig.delay.chk, 350);
-const pCustom = runPanelBoot(JSON.stringify({ delay: { v: 2, atc: 2500, chk: 2500, jit: 10 }, presets: { US: { "DE": { m: { zone: "DE" } } } } }));
-assert.equal(pCustom.delay.atc, 2500, "v2 에서 사용자가 직접 설정한 2500 은 유지");
+assert.equal(pMig.delay.pollFast, 1500, "v2 기본값 900ms 는 v3 1500ms 로 1회 마이그레이션");
+const pCustom = runPanelBoot(JSON.stringify({ delay: { v: 3, atc: 2500, chk: 2500, pollFast: 900, jit: 10 }, presets: { US: { "DE": { m: { zone: "DE" } } } } }));
+assert.equal(pCustom.delay.atc, 2500, "v3 에서 사용자가 직접 설정한 2500 은 유지");
+assert.equal(pCustom.delay.pollFast, 900, "v3 에서 사용자가 직접 설정한 900 은 유지");
 assert.equal(pCustom.presets.US.DE.m.zone, "DE", "저장된 presets 보존");
 
 const loadCfgFn = build(us, /\/\* load-cfg \*\/[\s\S]*?\n  \}\n/, "loadCfg", ["DEFAULT_CFG", "LS", "localStorage"]);
-const DEF_US = { pollMs: 8000, pollFastMs: 900, atcDelayMs: 350, checkoutDelayMs: 350, atcDelayFastMs: 350, checkoutDelayFastMs: 350, preloadMs: 450, minSubmitMs: 2200, cfgVer: 3 };
+const DEF_US = { pollMs: 8000, pollFastMs: 1500, atcDelayMs: 350, checkoutDelayMs: 350, atcDelayFastMs: 350, checkoutDelayFastMs: 350, preloadMs: 450, minSubmitMs: 2200, cfgVer: 4 };
 const uMig = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ pollMs: 200, pollFastMs: 120, atcDelayMs: 2500, checkoutDelayMs: 2500, atcDelayFastMs: 0, checkoutDelayFastMs: 0, preloadMs: 700 }) })();
 assert.deepEqual({ pollMs: uMig.pollMs, pollFastMs: uMig.pollFastMs, atc: uMig.atcDelayMs, chk: uMig.checkoutDelayMs, pre: uMig.preloadMs, ver: uMig.cfgVer },
-  { pollMs: 8000, pollFastMs: 900, atc: 350, chk: 350, pre: 450, ver: 3 });
-const uCustom = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ cfgVer: 3, pollMs: 200, atcDelayMs: 2500 }) })();
-assert.equal(uCustom.pollMs, 200, "v3 사용자 커스텀 pollMs 는 유지");
+  { pollMs: 8000, pollFastMs: 1500, atc: 350, chk: 350, pre: 450, ver: 4 });
+const uMigV3 = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ cfgVer: 3, pollFastMs: 900 }) })();
+assert.equal(uMigV3.pollFastMs, 1500, "v3 기본값 900ms 는 v4 1500ms 로 1회 마이그레이션");
+const uCustom = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ cfgVer: 4, pollMs: 200, pollFastMs: 900, atcDelayMs: 2500 }) })();
+assert.equal(uCustom.pollMs, 200, "v4 사용자 커스텀 pollMs 는 유지");
+assert.equal(uCustom.pollFastMs, 900, "v4 사용자 커스텀 pollFastMs 는 유지");
 
 // 14. 패널 보안/프로토콜 가드: innerHTML 0건, strict postMessage origin, syncOnly 페이로드, 필수 ID 보존
 assert.equal(/\.\s*innerHTML\s*=/.test(ph), false, "panel.src.html 에 innerHTML 대입 금지 (XSS 방지)");
 assert.match(ph, /ev\.origin === "https:\/\/www\.paypal\.com" && d\.__cop === "paypal-session"/);
 assert.match(ph, /\(ev\.origin === "https:\/\/shop\.supreme\.com" \|\| ev\.origin === "https:\/\/us\.supreme\.com"\) && d\.__cop === "cop-synced"/);
+assert.match(ph, /\(ev\.origin === "https:\/\/shop\.supreme\.com" \|\| ev\.origin === "https:\/\/us\.supreme\.com"\) && d\.__cop === "cop-captcha"/);
 assert.match(ph, /function preSyncStore\(\)[\s\S]*?syncOnly:\s*true/);
 for (const reqId of ["mKR", "mUS", "geo", "pollStat", "btnLock", "btnScript", "secDrop", "dropItems", "items", "targets", "tgtChips", "btnArm", "btnWatch", "btnStop", "btnStandby", "btnRemoteArm", "btnRemoteStop", "email", "firstName", "lastName", "address1", "city", "zone", "postalCode", "phone", "cardNumber", "cardExp", "cardCvv", "cardName", "ghToken", "log", "bnGeo", "cop-cockpit"]) {
   assert.ok(ph.includes(`id="${reqId}"`), `panel.src.html 필수 ID 누락: ${reqId}`);
 }
 
-// 15. supreme-cop.latest.user.js v4.9.1: syncOnly/checkout 가드 + 원격 6초 self-disarm 방지 + captcha + address2 보존 + nextDropUtc 정밀도
-assert.match(us, /@version\s+4\.9\.1/);
+// 15. supreme-cop.latest.user.js v4.9.2: syncOnly/checkout 가드 + 원격 6초 self-disarm 방지 + captcha 포커스/알림 + address2 보존 + nextDropUtc 정밀도
+assert.match(us, /@version\s+4\.9\.2/);
+assert.match(us, /function notifyCaptcha\(/);
 assert.match(us, /ev\.origin !== "https:\/\/checkout\.pci\.shopifyinc\.com"/);
 assert.match(us, /ev\.origin !== "https:\/\/checkout\.shopify\.com"/);
 assert.match(us, /PARENT_ORIGIN_RE\.test\(ev\.origin\)/);
@@ -402,4 +410,24 @@ assert.equal(mB.length, 2);
 assert.equal(mB[0].line, "pan-african|flag|box|logo|sweatshirt|white;;L|XL");
 assert.equal(mB[1].line, "virgil|abloh|beanie|black;;");
 
-console.log(`selftest ok (${cases.length} target cases, ${sizePairs.length} sizes, delayFor, myState, timing, boot/migrations, US checkout/PayPal/shipping/helper v2.8/syncOnly/remote-eval/captcha/preflight/security/EU-auto guards, panel syntax)`);
+// 17. ext-us-proxy v1.1.0: host:port:user:pass 파서 + hcaptcha 동일 US IP 라우팅 + PayPal DIRECT + fail-closed 검증
+const bgSrc = fs.readFileSync("ext-us-proxy/background.js", "utf8");
+const extFns = build(bgSrc, /function isValidHost[\s\S]*?function buildPac[\s\S]*?\n\}/, "{ parseProxyEntry, buildPac }")();
+const ep1 = extFns.parseProxyEntry("us1.proxymobile.net:12345:myuser:my:pass:word");
+assert.deepEqual(ep1, { host: "us1.proxymobile.net", port: 12345, username: "myuser", password: "my:pass:word" });
+const ep2 = extFns.parseProxyEntry("http://u1:p1@45.12.34.56:8080");
+assert.deepEqual(ep2, { host: "45.12.34.56", port: 8080, username: "u1", password: "p1" });
+assert.equal(extFns.parseProxyEntry("127.0.0.1:9"), null, "루프백 프록시 차단");
+assert.equal(extFns.parseProxyEntry("localhost:8080"), null, "localhost 프록시 차단");
+assert.equal(extFns.parseProxyEntry("999.1.1.1:80"), null, "잘못된 IPv4 옥텟 차단");
+const pacJs = extFns.buildPac([ep1]);
+assert.ok(!pacJs.includes("myuser") && !pacJs.includes("my:pass:word"), "PAC 스크립트에 비밀번호 노출 금지");
+assert.ok(pacJs.includes("PROXY us1.proxymobile.net:12345; PROXY 127.0.0.1:9"), "fail-closed blackhole 포함");
+const evalPac = new Function("dnsDomainIs", pacJs + "; return FindProxyForURL;")((h, d) => h === d.slice(1) || h.endsWith(d));
+assert.ok(evalPac("https://us.supreme.com/pages/shop", "us.supreme.com").startsWith("PROXY us1.proxymobile.net:12345"));
+assert.ok(evalPac("https://api.hcaptcha.com/check", "api.hcaptcha.com").startsWith("PROXY us1.proxymobile.net:12345"));
+assert.equal(evalPac("https://www.paypal.com/signin", "www.paypal.com"), "DIRECT");
+assert.match(bgSrc, /chrome\.webRequest\.onAuthRequired\.addListener/);
+assert.match(bgSrc, /if \(n > 2\)/, "HTTP 407 무한 재시도 루프 가드 필수");
+
+console.log(`selftest ok (${cases.length} target cases, ${sizePairs.length} sizes, delayFor, myState, timing, boot/migrations, US checkout/PayPal/shipping/helper v2.8/syncOnly/remote-eval/captcha/ext-auth/preflight/security/EU-auto guards, panel syntax)`);

@@ -295,7 +295,7 @@
     <button class="nav-tab on" data-tab="overview">실전 대시보드 <span class="tab-badge" id="tbOverview">0/5</span></button>
     <button class="nav-tab" data-tab="profiles">프로필 · 결제 <span class="tab-badge" id="tbProfile">점검</span></button>
     <button class="nav-tab" data-tab="catalog">드랍 · 카탈로그 <span class="tab-badge" id="tbCatalog">0</span></button>
-    <button class="nav-tab" data-tab="settings">원격 · 설정 <span class="tab-badge" id="tbSettings">8s→0.9s</span></button>
+    <button class="nav-tab" data-tab="settings">원격 · 설정 <span class="tab-badge" id="tbSettings">8s→1.5s</span></button>
   </nav>
 
   <!-- ================= TAB 1: 실전 대시보드 ================= -->
@@ -352,7 +352,7 @@
         <div class="pf-card" id="pfTgtCard">
           <div class="pf-top"><span class="pf-name">5. 타깃 · 타이밍 준비</span><span class="pf-st" id="pfTgtSt">WAIT</span></div>
           <div class="pf-val" id="pfTgtVal">0개 타깃</div>
-          <div class="pf-sub" id="pfTgtSub">폴링 8s→0.9s · 담기 0.35s</div>
+          <div class="pf-sub" id="pfTgtSub">폴링 8s→1.5s · 담기 0.35s</div>
           <div class="pf-act">
             <button class="xs" data-goto="catalog">카탈로그 열기 →</button>
           </div>
@@ -405,7 +405,7 @@
         <section>
           <div class="sec-hd">
             <h2>실행 컨트롤 (EXECUTION DOCK)</h2>
-            <span class="muted" id="timingSummaryBadge">폴링 8s→0.9s · 담기/큐 0.35s · 최소체류 2.2s</span>
+            <span class="muted" id="timingSummaryBadge">폴링 8s→1.5s · 담기/큐 0.35s · 최소체류 2.2s</span>
           </div>
           <div class="dock">
             <button id="btnArm" class="go full">ARM · 스토어 탭으로 자동 감시 시작</button>
@@ -606,7 +606,7 @@
         </div>
         <div class="row">
           <div style="flex:1"><label>드랍 전 폴링 (ms)</label><input id="rampStart" type="number" value="8000"></div>
-          <div style="flex:1"><label>드랍 시 폴링 (ms)</label><input id="pollFast" type="number" value="900"></div>
+          <div style="flex:1"><label>드랍 시 폴링 (ms)</label><input id="pollFast" type="number" value="1500"></div>
           <div style="flex:1"><label>지터 (%)</label><input id="jitter" type="number" value="25"></div>
         </div>
         <p class="muted" style="margin:10px 0 0;line-height:1.55">
@@ -665,7 +665,7 @@ const MCP_CHECKOUT = { US: "https://us-production.myshopify.com" };
 const PROFILE_URL = "https://shopify.dev/ucp/agent-profiles/examples/2026-08-25/cart-and-checkout.json";
 const LS = "cop.app.v1";
 
-const DEF_DELAY = { v: 2, atc: 350, chk: 350, jit: 25, pollSlow: 8000, pollFast: 900, minSubmit: 2200 };
+const DEF_DELAY = { v: 3, atc: 350, chk: 350, jit: 25, pollSlow: 8000, pollFast: 1500, minSubmit: 2200 };
 const S = {
   market: "KR", cfg: load(), items: [], auto: null, watch: null,
   queue: 0, busy: false, geoUS: false, known: new Set(), pick: {}, booted: false,
@@ -677,9 +677,10 @@ function load(){
   try {
     const j = JSON.parse(localStorage.getItem(LS)||"{}");
     const d = Object.assign({}, DEF_DELAY, j.delay || {});
-    // 구버전(v1) 기본값 2500/2500 은 모니터 딜레이를 담기/체크아웃 대기로 오적용한 값이므로 1회만 마이그레이션
+    // 구버전(v1) 2500/2500 및 v2 기본값 900ms 만 1회 안전 마이그레이션
     if ((j.delay?.v || 0) < 2 && d.atc === 2500 && d.chk === 2500) { d.atc = DEF_DELAY.atc; d.chk = DEF_DELAY.chk; }
-    d.v = 2;
+    if ((j.delay?.v || 0) < 3 && d.pollFast === 900) d.pollFast = DEF_DELAY.pollFast;
+    d.v = 3;
     const ubm = Object.assign({ KR: j.updatedAt || 0, US: j.updatedAt || 0 }, j.updatedByMarket || {});
     return Object.assign({ m:{KR:{},US:{}}, p:{KR:{},US:{}}, targets:{KR:"",US:""}, presets:{KR:{},US:{}}, activePreset:{KR:"",US:""}, euSynced:{} }, j, { delay: d, updatedByMarket: ubm });
   } catch { return { m:{KR:{},US:{}}, p:{KR:{},US:{}}, targets:{KR:"",US:""}, presets:{KR:{},US:{}}, activePreset:{KR:"",US:""}, euSynced:{}, updatedByMarket:{KR:0,US:0}, delay: Object.assign({}, DEF_DELAY) }; }
@@ -1253,6 +1254,21 @@ window.addEventListener("message", (ev) => {
     presyncPop = null;
     log("스토어 캐시 동기화 완료 (" + mk + ", 타깃 " + rec.targets + "개)", "q");
     renderPreflight();
+    return;
+  }
+  if ((ev.origin === "https://shop.supreme.com" || ev.origin === "https://us.supreme.com") && d.__cop === "cop-captcha") {
+    const mk = d.market === "US" || d.market === "KR" ? d.market : S.market;
+    const bn = document.getElementById("bnGeo");
+    if (d.active) {
+      log("🔴 [" + mk + "] CAPTCHA/체크포인트 감지! 스토어 탭에서 캡차를 풀어주세요", "e");
+      if (bn) {
+        bn.className = "banner bad show";
+        bn.textContent = "🔴 [" + mk + "] CAPTCHA/체크포인트 발생 (" + String(d.label || d.path || "checkout") + ") — 열려 있는 스토어 탭으로 전환해 캡차를 클릭하세요!";
+      }
+    } else {
+      log("[" + mk + "] CAPTCHA 해결 완료 — 체크아웃 진행 재개", "q");
+      if (bn && bn.textContent.includes("CAPTCHA")) bn.className = "banner";
+    }
   }
 });
 
@@ -2290,7 +2306,7 @@ function readNumInput(id, fallback){
 // 1) 폴링(모니터)만 T-15초 전 완만(8000ms, 429 방지) -> T-15초 이후 고속(900ms) 램프
 // 2) 상품 감지 후 담기(atc)/체크아웃 진입(chk)은 조기 드랍 시에도 즉시 진입(350ms, 10초 대기 금지)
 // 3) 제출 직전 최소 체류(minSubmit=2200ms)로 <2초 항봇/ghost 차단만 방어
-function computeTiming(now, drop, atc, chk, pollSlow, jitPct, isStandby, pollFast = 900, minSubmit = 2200){
+function computeTiming(now, drop, atc, chk, pollSlow, jitPct, isStandby, pollFast = 1500, minSubmit = 2200){
   const rem = drop - now;
   const justDropped = drop > 0 && rem > (7 * 86400e3 - 1800e3);
   const inDropWindow = drop > 0 && rem <= 15000;

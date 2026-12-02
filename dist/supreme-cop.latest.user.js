@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Supreme Drop Cop (KR/US)
 // @namespace    aside.supreme.cop
-// @version      4.9.1
+// @version      4.9.2
 // @description  슈프림 드랍 감지 -> 사이즈 선택 -> 카트 담기 -> 체크아웃 자동입력 (KR Global-e / US Shopify)
 // @match        https://shop.supreme.com/*
 // @match        https://us.supreme.com/*
@@ -73,7 +73,7 @@
     autoSubmit: false,
     clearCartOnArm: true,
     pollMs: 8000,         // 드랍 전(T-15초 이전) 완만 폴링 (429 local_rate_limited 방지)
-    pollFastMs: 900,      // 드랍 구간(T-15초 이후) 고속 폴링 (Warm RTT 포함 ~1.3s 주기)
+    pollFastMs: 1500,     // 드랍 구간(T-15초 이후) 폴링 (Cybersole/SwiftSole 429 회피 + 빠른 큐 진입 균형)
     autoArm: false,
     leadMs: 90000,
     atcDelayMs: 350,      // 감지 직후 담기 지연 (preloadMs 와 겹침)
@@ -91,7 +91,7 @@
     checkoutDelayFastMs: 350,
     jitter: 0.25,
     mcpFallback: true,
-    cfgVer: 3,
+    cfgVer: 4,
   };
 
   const LS = "supremeCopCfg.v2." + MARKET;
@@ -102,7 +102,7 @@
     try {
       const raw = JSON.parse(localStorage.getItem(LS) || "{}");
       const c = Object.assign({}, DEFAULT_CFG, raw);
-      // v4.7 이전 기본값(200/120/2500/700)이 localStorage 에 남아있을 때만 1회 마이그레이션
+      // v4.7 이전 기본값(200/120/2500/700) 및 v4.9.1 이전 900ms 기본값만 1회 안전 마이그레이션
       if ((raw.cfgVer || 0) < 3) {
         if (c.pollMs === 200) c.pollMs = DEFAULT_CFG.pollMs;
         if (c.pollFastMs === 120) c.pollFastMs = DEFAULT_CFG.pollFastMs;
@@ -112,7 +112,8 @@
         if (c.checkoutDelayFastMs === 0) c.checkoutDelayFastMs = DEFAULT_CFG.checkoutDelayFastMs;
         if (c.preloadMs === 700) c.preloadMs = DEFAULT_CFG.preloadMs;
       }
-      c.cfgVer = 3;
+      if ((raw.cfgVer || 0) < 4 && c.pollFastMs === 900) c.pollFastMs = DEFAULT_CFG.pollFastMs;
+      c.cfgVer = 4;
       return c;
     } catch (e) {
       return Object.assign({}, DEFAULT_CFG);
@@ -1861,12 +1862,47 @@
     return !!hit;
   }
 
+  let captchaTitleIv = null;
+  let captchaOrigTitle = "";
+  function notifyCaptcha(active, contextLabel) {
+    if (active) {
+      try { window.focus(); } catch (e) {}
+      if (!captchaTitleIv && typeof document !== "undefined") {
+        captchaOrigTitle = document.title || "Supreme";
+        let on = true;
+        document.title = "🔴 CAPTCHA! 해결 필요";
+        captchaTitleIv = setInterval(() => {
+          on = !on;
+          document.title = on ? "🔴 CAPTCHA! 해결 필요" : captchaOrigTitle;
+        }, 700);
+      }
+    } else if (captchaTitleIv) {
+      clearInterval(captchaTitleIv);
+      captchaTitleIv = null;
+      if (typeof document !== "undefined" && captchaOrigTitle) document.title = captchaOrigTitle;
+    }
+    try {
+      if (window.opener && !window.opener.closed) {
+        window.opener.postMessage({
+          __cop: "cop-captcha",
+          market: MARKET,
+          path: location.pathname,
+          active: !!active,
+          label: contextLabel || "",
+          ts: Date.now(),
+        }, "https://kimtaegi85.github.io");
+      }
+    } catch (e) {}
+  }
+
   async function waitCaptchaClear(contextLabel) {
     if (!hasCaptcha()) return true;
     log(`${contextLabel} CAPTCHA 감지 — 수동 해결 대기`, "err");
+    notifyCaptcha(true, contextLabel);
     beep(3);
     tgSend(`[${MARKET}] ${contextLabel} CAPTCHA/Checkpoint 감지 — 수동 해결 필요`);
     await waitUntil(() => !hasCaptcha(), 180000, 300);
+    notifyCaptcha(false, contextLabel);
     if (!hasCaptcha()) {
       log("CAPTCHA 해결 확인 — 진행 재개", "ok");
       await sleep(300);
@@ -2241,6 +2277,7 @@
       renderPanel();
       if (/^\/(checkpoint|challenge)(\/|$)/.test(location.pathname)) {
         log("Checkpoint/CAPTCHA 페이지 감지 — 카트 유지 · 수동 해결 대기", "err");
+        notifyCaptcha(true, "Checkpoint");
         beep(3);
         tgSend(`[${MARKET}] Checkpoint/CAPTCHA 감지 — 수동 해결 필요`);
       } else {

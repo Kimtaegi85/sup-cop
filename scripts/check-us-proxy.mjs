@@ -12,26 +12,53 @@ const SCAN = process.argv.includes("--scan");
 const HOST = "us.supreme.com";
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
 
-function validProxy(s) {
-  const m = String(s || "").trim().match(/^(?:https?:\/\/)?(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/);
-  if (!m) return null;
-  for (let i = 1; i <= 4; i++) {
-    const oct = Number(m[i]);
-    if (oct < 0 || oct > 255) return null;
+function parseProxySpec(s) {
+  let raw = String(s || "").trim().replace(/^(?:https?|socks5h?):\/\//i, "");
+  if (!raw) return null;
+  let host = "", portStr = "", username = "", password = "";
+  if (raw.includes("@")) {
+    const at = raw.lastIndexOf("@");
+    const auth = raw.slice(0, at);
+    const hp = raw.slice(at + 1);
+    const col = hp.lastIndexOf(":");
+    if (col <= 0) return null;
+    host = hp.slice(0, col);
+    portStr = hp.slice(col + 1);
+    const ac = auth.indexOf(":");
+    if (ac >= 0) { username = auth.slice(0, ac); password = auth.slice(ac + 1); }
+    else username = auth;
+  } else {
+    const parts = raw.split(":");
+    if (parts.length === 2) [host, portStr] = parts;
+    else if (parts.length >= 4) { host = parts[0]; portStr = parts[1]; username = parts[2]; password = parts.slice(3).join(":"); }
+    else return null;
   }
-  const ip = `${m[1]}.${m[2]}.${m[3]}.${m[4]}`;
-  if (ip.startsWith("127.")) return null;
-  const port = Number(m[5]);
-  return port >= 1 && port <= 65535 ? `${ip}:${port}` : null;
+  host = host.trim().toLowerCase();
+  if (!host || host === "localhost" || host.startsWith("127.") || !/^\d{1,5}$/.test(portStr)) return null;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+    const octs = host.split(".").map(Number);
+    if (!octs.every((n) => n >= 0 && n <= 255) || octs[0] === 0) return null;
+  } else if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(host)) {
+    return null;
+  }
+  const port = Number(portStr);
+  if (port < 1 || port > 65535) return null;
+  const label = `${host}:${port}${username || password ? " (auth)" : ""}`;
+  return { host, port, username, password, label };
+}
+
+function validProxy(s) {
+  const p = parseProxySpec(s);
+  return p && !p.username && !p.password && /^\d+\.\d+\.\d+\.\d+$/.test(p.host) ? `${p.host}:${p.port}` : null;
 }
 
 function readPacProxies() {
   try {
     const pac = fs.readFileSync(new URL("../cop-split.pac", import.meta.url), "utf8");
     const out = new Set();
-    for (const m of pac.matchAll(/PROXY\s+(\d+\.\d+\.\d+\.\d+:\d+)/g)) {
-      const v = validProxy(m[1]);
-      if (v) out.add(v);
+    for (const m of pac.matchAll(/PROXY\s+([a-zA-Z0-9.-]+:\d+)/g)) {
+      const p = parseProxySpec(m[1]);
+      if (p) out.add(`${p.host}:${p.port}`);
     }
     return [...out];
   } catch {
@@ -39,9 +66,10 @@ function readPacProxies() {
   }
 }
 
-function openTunnel(proxy, timeoutMs) {
+function openTunnel(proxy, timeoutMs, targetHost = HOST) {
   return new Promise((resolve, reject) => {
-    const [pHost, pPort] = proxy.split(":");
+    const spec = typeof proxy === "string" ? parseProxySpec(proxy) : proxy;
+    if (!spec) return reject(new Error("invalid-proxy"));
     const t0 = performance.now();
     let done = false;
     const fail = (err) => {
@@ -52,18 +80,25 @@ function openTunnel(proxy, timeoutMs) {
       reject(err instanceof Error ? err : new Error(String(err)));
     };
     const timer = setTimeout(() => fail("timeout"), timeoutMs);
-    const sock = net.connect(Number(pPort), pHost);
+    const sock = net.connect(spec.port, spec.host);
     sock.on("error", (e) => fail(e.code || e.message));
     sock.on("close", () => fail("closed"));
-    sock.on("connect", () => sock.write(`CONNECT ${HOST}:443 HTTP/1.1\r\nHost: ${HOST}:443\r\n\r\n`));
+    sock.on("connect", () => {
+      const authHdr = (spec.username || spec.password)
+        ? `Proxy-Authorization: Basic ${Buffer.from(`${spec.username}:${spec.password}`).toString("base64")}\r\n`
+        : "";
+      sock.write(`CONNECT ${targetHost}:443 HTTP/1.1\r\nHost: ${targetHost}:443\r\n${authHdr}\r\n`);
+    });
     let hdr = "";
     const onH = (c) => {
       hdr += c.toString("latin1");
       if (!hdr.includes("\r\n\r\n")) return;
       sock.off("data", onH);
-      if (!/^HTTP\/1\.[01] 200\b/.test(hdr.slice(0, hdr.indexOf("\r\n")))) return fail("connect-deny");
+      const statusLine = hdr.slice(0, hdr.indexOf("\r\n"));
+      if (/^HTTP\/1\.[01] 407\b/.test(statusLine)) return fail("auth-407");
+      if (!/^HTTP\/1\.[01] 200\b/.test(statusLine)) return fail("connect-deny");
       const connMs = Math.round(performance.now() - t0);
-      const ts = tls.connect({ socket: sock, servername: HOST });
+      const ts = tls.connect({ socket: sock, servername: targetHost });
       ts.on("error", (e) => fail("tls:" + (e.code || e.message)));
       ts.on("close", () => fail("tls-closed"));
       ts.once("secureConnect", () => {
@@ -152,22 +187,47 @@ async function benchKeepAlive(proxy) {
   }
 }
 
+async function exitIpOf(proxy) {
+  const agent = new https.Agent({ keepAlive: false, maxSockets: 1 });
+  agent.createConnection = (_, cb) => {
+    openTunnel(proxy, 5000, "api.ipify.org").then(({ socket }) => cb(null, socket), (err) => cb(err));
+  };
+  try {
+    return await new Promise((resolve) => {
+      const req = https.request({ host: "api.ipify.org", path: "/?format=text", method: "GET", agent, timeout: 4000 }, (res) => {
+        let d = "";
+        res.on("data", (c) => { d += c.toString("utf8"); });
+        res.on("end", () => resolve(res.statusCode === 200 ? d.trim() : ""));
+      });
+      req.on("timeout", () => { req.destroy(); resolve(""); });
+      req.on("error", () => resolve(""));
+      req.end();
+    });
+  } catch {
+    return "";
+  } finally {
+    agent.destroy();
+  }
+}
+
 async function geoOf(ip) {
   try {
-    const r = await fetch(`http://ip-api.com/json/${ip}?fields=region,city,org,isp,hosting`, { signal: AbortSignal.timeout(4000) });
+    if (!/^\d+\.\d+\.\d+\.\d+$/.test(String(ip || ""))) return {};
+    const r = await fetch(`http://ip-api.com/json/${ip}?fields=region,city,org,isp,hosting,mobile`, { signal: AbortSignal.timeout(4000) });
     if (r.ok) return await r.json();
   } catch {}
   return {};
 }
 
-let targets = readPacProxies();
-if (SCAN) {
+const cliProxies = process.argv.slice(2).filter((a) => !a.startsWith("-")).map(parseProxySpec).filter(Boolean);
+let targets = cliProxies.length ? cliProxies : readPacProxies().map(parseProxySpec).filter(Boolean);
+if (SCAN && !cliProxies.length) {
   const feeds = [
     "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/countries/US/data.txt",
     "https://raw.githubusercontent.com/vakhov/fresh-proxy-list/master/https.txt",
     "https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&country=us&protocol=http&proxy_format=ipport&format=text&timeout=4000",
   ];
-  const pool = new Set(targets);
+  const pool = new Set(targets.map((p) => `${p.host}:${p.port}`));
   for (const u of feeds) {
     try {
       const r = await fetch(u, { signal: AbortSignal.timeout(7000) });
@@ -194,7 +254,7 @@ if (SCAN) {
     const ip = a.proxy.split(":")[0];
     if (!byIp.has(ip)) byIp.set(ip, a.proxy);
   }
-  targets = [...byIp.values()].slice(0, 8);
+  targets = [...byIp.values()].slice(0, 8).map(parseProxySpec).filter(Boolean);
   console.log(`스캔 후보 ${list.length}개 → US /meta.json 생존 고유 IP ${byIp.size}개 (상위 ${targets.length}개 정밀 측정)`);
 }
 
@@ -204,10 +264,18 @@ if (!targets.length) {
 }
 
 const rows = [];
-for (const p of targets) {
-  const res = await benchKeepAlive(p);
-  const g = await geoOf(p.split(":")[0]);
-  rows.push(Object.assign(res, { loc: `${g.region || "?"}/${g.city || "?"}`, hosting: g.hosting, org: g.org || g.isp || "?" }));
+for (const spec of targets) {
+  const res = await benchKeepAlive(spec);
+  const exitIp = res.ok ? (await exitIpOf(spec) || spec.host) : spec.host;
+  const g = await geoOf(exitIp);
+  rows.push(Object.assign(res, {
+    label: spec.label,
+    exitIp,
+    loc: `${g.region || "?"}/${g.city || "?"}`,
+    hosting: g.hosting,
+    mobile: g.mobile,
+    org: g.org || g.isp || "?",
+  }));
 }
 rows.sort((a, b) => (Number(b.ok) - Number(a.ok)) || ((a.warmMed || 99999) - (b.warmMed || 99999)));
 for (const r of rows) {
@@ -215,13 +283,14 @@ for (const r of rows) {
   const detail = r.ok
     ? `conn=${r.connMs}ms warmShop=${r.warmMed}ms(±${r.jitter}ms) cart=${r.cartMs}ms chk302=${r.chkMs}ms`
     : `err=${r.err || "check-failed"}`;
-  console.log(`[${tag}] ${r.proxy} | ${detail} | ${r.loc} | hosting=${r.hosting} | ${r.org}`);
+  const ipTag = r.exitIp && r.exitIp !== r.proxy.host ? ` exit=${r.exitIp}` : "";
+  console.log(`[${tag}] ${r.label}${ipTag} | ${detail} | ${r.loc} | hosting=${r.hosting} mobile=${r.mobile} | ${r.org}`);
 }
 const passed = rows.filter((r) => r.ok);
 if (!passed.length) {
-  console.error("살아있는 US 프록시 없음 — --scan 으로 재탐색하거나 VPN 사용");
+  console.error("살아있는 US 프록시 없음 — --scan 으로 재탐색하거나 유료 모바일/레지덴셜 프록시 인자로 실행하세요");
   process.exit(1);
 }
 if (SCAN) {
-  console.log("\n추천 cop-split.pac 라우트:\n  " + passed.slice(0, 2).map((r) => "PROXY " + r.proxy).join("; ") + "; PROXY 127.0.0.1:9");
+  console.log("\n추천 cop-split.pac 라우트:\n  " + passed.slice(0, 2).map((r) => "PROXY " + r.proxy.host + ":" + r.proxy.port).join("; ") + "; PROXY 127.0.0.1:9");
 }

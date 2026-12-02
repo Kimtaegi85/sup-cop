@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Sup-Cop US Split Proxy",
-  "version": "1.0.0",
-  "description": "us.supreme.com / us-production.myshopify.com 만 인메모리 PAC 으로 US 프록시 라우팅 (나머지 100% DIRECT, OS 프록시 미사용)",
-  "permissions": ["proxy", "storage"],
+  "version": "1.1.0",
+  "description": "us.supreme.com / us-production.myshopify.com / hcaptcha.com 만 인메모리 PAC 으로 US 프록시 라우팅 (IP:PORT 및 host:port:user:pass 자동인증 지원, paypal.com 포함 나머지 100% DIRECT)",
+  "permissions": ["proxy", "storage", "webRequest", "webRequestAuthProvider"],
+  "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js"
   },

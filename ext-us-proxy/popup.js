@@ -2,7 +2,7 @@
 
 const DEFAULT_CFG = {
   enabled: true,
-  proxies: ["137.31.55.10:9443", "137.31.55.11:9443"],
+  proxies: [],
 };
 
 const stEl = document.getElementById("st");
@@ -16,20 +16,58 @@ let ready = false;
 toggleBtn.disabled = true;
 saveBtn.disabled = true;
 
-function isValidProxy(s) {
-  const m = String(s || "").trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/);
-  if (!m) return false;
-  for (let i = 1; i <= 4; i++) {
-    const oct = Number(m[i]);
-    if (oct < 0 || oct > 255) return false;
+function isValidHost(host) {
+  const h = String(host || "").trim().toLowerCase();
+  if (!h || h === "localhost" || h.startsWith("127.")) return false;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(h)) {
+    const parts = h.split(".").map(Number);
+    return parts.every((n) => n >= 0 && n <= 255) && parts[0] !== 0;
   }
-  const port = Number(m[5]);
-  return port >= 1 && port <= 65535;
+  return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(h);
+}
+
+function parseProxyEntry(raw) {
+  let s = String(raw || "").trim();
+  if (!s) return null;
+  s = s.replace(/^(?:https?|socks5h?):\/\//i, "");
+  let host = "", portStr = "", username = "", password = "";
+  if (s.includes("@")) {
+    const at = s.lastIndexOf("@");
+    const authPart = s.slice(0, at);
+    const hpPart = s.slice(at + 1);
+    const colonHp = hpPart.lastIndexOf(":");
+    if (colonHp <= 0) return null;
+    host = hpPart.slice(0, colonHp);
+    portStr = hpPart.slice(colonHp + 1);
+    const colonAuth = authPart.indexOf(":");
+    if (colonAuth >= 0) {
+      username = authPart.slice(0, colonAuth);
+      password = authPart.slice(colonAuth + 1);
+    } else {
+      username = authPart;
+    }
+  } else {
+    const parts = s.split(":");
+    if (parts.length === 2) [host, portStr] = parts;
+    else if (parts.length >= 4) { host = parts[0]; portStr = parts[1]; username = parts[2]; password = parts.slice(3).join(":"); }
+    else return null;
+  }
+  host = host.trim().toLowerCase();
+  if (!isValidHost(host) || !/^\d{1,5}$/.test(portStr)) return null;
+  const port = Number(portStr);
+  if (port < 1 || port > 65535) return null;
+  return {
+    host,
+    port,
+    hasAuth: !!(username || password),
+    normalized: (username || password) ? `${host}:${port}:${username}:${password}` : `${host}:${port}`,
+  };
 }
 
 function render() {
-  stEl.textContent = state.enabled ? "ACTIVE" : "OFF";
-  stEl.style.color = state.enabled ? "#34d399" : "#94a3b8";
+  const activeCount = (state.proxies || []).map(parseProxyEntry).filter(Boolean).length;
+  stEl.textContent = state.enabled && activeCount ? "ACTIVE" : (state.enabled ? "EMPTY" : "OFF");
+  stEl.style.color = state.enabled && activeCount ? "#34d399" : (state.enabled ? "#fbbf24" : "#94a3b8");
   toggleBtn.textContent = state.enabled ? "프록시 끄기" : "프록시 켜기";
   toggleBtn.className = state.enabled ? "off" : "on";
   listEl.value = (state.proxies || []).join("\n");
@@ -37,9 +75,9 @@ function render() {
 
 function parseList(raw) {
   return raw
-    .split(/[\r\n,;\s]+/)
-    .map((s) => s.trim())
-    .filter(isValidProxy);
+    .split(/[\r\n]+/)
+    .map((s) => parseProxyEntry(s))
+    .filter(Boolean);
 }
 
 function checkControl() {
@@ -86,12 +124,13 @@ toggleBtn.onclick = () => {
 
 saveBtn.onclick = () => {
   if (!ready) return;
-  const list = parseList(listEl.value);
-  if (!list.length) {
-    msgEl.textContent = "유효한 IPv4:포트 (0..255 / 1..65535) 를 1개 이상 입력하세요";
+  const parsed = parseList(listEl.value);
+  if (!parsed.length) {
+    msgEl.textContent = "유효한 host:port 또는 host:port:user:pass 를 1개 이상 입력하세요";
     return;
   }
-  state.proxies = list;
+  const authN = parsed.filter((p) => p.hasAuth).length;
+  state.proxies = parsed.map((p) => p.normalized);
   state.enabled = true;
   chrome.storage.local.set(state, () => {
     if (chrome.runtime.lastError) {
@@ -99,7 +138,7 @@ saveBtn.onclick = () => {
       return;
     }
     render();
-    msgEl.textContent = `적용 완료 (${list.length}개 · us.supreme.com 전용)`;
+    msgEl.textContent = `적용 완료 (${parsed.length}개${authN ? `, 자동인증 ${authN}개` : ""} · supreme+hcaptcha)`;
     checkControl();
   });
 };
