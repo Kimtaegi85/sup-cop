@@ -46,6 +46,10 @@ COP_US_PROXY="1.2.3.4:8080" node scripts/launch-us-chrome.mjs
 ## 드랍 절차 (매주 목요일)
 
 - 드랍: 목요일 11:00 뉴욕 = **한국 금요일 01:00** (EU는 목요일 20:00 KST — 5시간 먼저 열리므로 정확한 상품명·색상 확인 가능)
+- **드랍 직전 자동 사전 준비 (목요일 23:50 KST 자동 실행)**:
+  - Mac `launchd`(`~/Library/LaunchAgents/com.taeki.sup-cop-drop-prep.plist`)가 매주 목요일 23:50 KST에 `scripts/prep-drop-night.mjs` 를 자동 실행한다(수동 실행: `scripts/prep-drop-night.command` 더블클릭 또는 `node scripts/prep-drop-night.mjs`).
+  - 로컬 비공개 설정(`~/.sup-cop-proxy.json`, `chmod 600`, git 미커밋)을 읽어 새 120분 Sticky US Mobile + Residential 세션을 `check-us-proxy.mjs` 로 실측하고, `ego-browser` 의 `ext-us-proxy` 저장 → 대시보드 북미(US) 전환 → EU 당일 실명 갱신 → `Pre-Sync`(`syncOnly`, ARM 안 함) → PayPal 로그인 탭 오픈까지 한 번에 마친다.
+  - 이후 태기는 **00:50 PayPal 로그인 → '2. 세션 확인' GREEN → 00:54 ARM → 01:00 hCaptcha & 최종 Pay**만 직접 처리한다.
 - **실전 직전 올인원 사전점검 (Pre-Flight, 드랍 15~30분 전)**:
   1. 패널 `실전 대시보드` 상단 **`전체 사전점검`** 클릭 → 5개 카드(`네트워크·프록시 RTT`, `배송지·결제 캐시`, `PayPal 세션 캐시`, `스토어 탭 동기화`, `타깃·타이밍`)를 모두 GREEN 으로 맞춘다.
   2. **PayPal 세션 캐시 확인 (US)**: **`PayPal 세션 확인`** 클릭 → `paypal.com/myaccount/summary#cop-ppcheck` 팝업에서 `panel-helper` v2.7.0 이 URL 경로만 읽기 전용으로 확인해 로그인 상태를 패널(`cop.ppCache`)에 자동 기록하고 로그인됨이면 창을 닫는다. 로그인이 풀려 있으면 그 창에서 바로 로그인. 도우미 미설치 환경에서는 **`직접 확인 완료`** 수동 버튼 사용.
