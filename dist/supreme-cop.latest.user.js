@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Supreme Drop Cop (KR/US)
 // @namespace    aside.supreme.cop
-// @version      4.9.4
+// @version      4.9.5
 // @description  슈프림 드랍 감지 -> 사이즈 선택 -> 카트 담기 -> 체크아웃 자동입력 (KR Global-e / US Shopify)
 // @match        https://shop.supreme.com/*
 // @match        https://us.supreme.com/*
@@ -1640,8 +1640,11 @@
         /hcaptcha\.com|shopify-challenge|form[^>]+action="[^"]*\/checkpoint/i.test(head)) {
       return "checkpoint";
     }
-    if (/\/throttle\//i.test(u) || looksQueued(status, head)) return "queue";
-    if (/\/checkouts\//i.test(u) && status >= 200 && status < 400) return "checkout_open";
+    if (/\/throttle\//i.test(u)) return "queue";
+    // Shopify Checkout One 은 fetch('/checkout') 가 /checkouts/cn/... 로 302 된 뒤 Sec-Fetch-Mode:cors 에 403 을 반환함
+    // URL 자체가 /checkouts/ 에 도달했다면 체크포인트/대기열 없이 바로 열린 상태임
+    if (/\/checkouts\//i.test(u) && ((status >= 200 && status < 400) || status === 403)) return "checkout_open";
+    if (looksQueued(status, head)) return "queue";
     return "error";
   }
 
@@ -1876,10 +1879,22 @@
       return;
     }
     if (p.startsWith("/checkouts/")) {
-      renderPreloadBanner("#334155", "🔄 선풀이 통과 감지 — 더미 장바구니 자동 비우는 중… (결제 안 함)", false);
+      // Checkout One SPA 하이드레이션이 더미 카트를 복원하지 못하도록 즉시 /cart 스토어프론트로 이탈 후 비우기
       let sawCp = false;
       try { sawCp = sessionStorage.getItem(PRELOAD_SAW_KEY) === "1"; } catch (e) {}
-      const clr = await clearCartVerified(3);
+      renderPreloadBanner("#334155", "🔄 선풀이 통과 감지 — 더미 장바구니 정리를 위해 이동 중… (결제 안 함)", false);
+      location.replace("/cart?cop_preload_clear=1" + (sawCp ? "&cp=1" : "") + "#cop-preload=1");
+      return;
+    }
+    if (p === "/cart" && location.search.includes("cop_preload_clear=1")) {
+      renderPreloadBanner("#334155", "🔄 더미 장바구니 비우기 + 2차 확인 중…", false);
+      let sawCp = location.search.includes("cp=1");
+      try { if (sessionStorage.getItem(PRELOAD_SAW_KEY) === "1") sawCp = true; } catch (e) {}
+      let clr = await clearCartVerified(3);
+      if (clr.ok) {
+        await sleep(800);
+        clr = await clearCartVerified(2);
+      }
       try {
         sessionStorage.removeItem(PRELOAD_KEY);
         sessionStorage.removeItem(PRELOAD_SAW_KEY);
@@ -1892,7 +1907,7 @@
       } catch (e) {}
       if (clr.ok) {
         const msg = sawCp
-          ? "✅ 체크포인트 선풀이 통과 + 더미 장바구니 비우기 완료 (item_count=0)! 이 창을 닫고 ARM 탭에서 01:00 대기하세요"
+          ? "✅ 체크포인트 선풀이 통과 + 더미 장바구니 비우기 2차 확인 완료 (item_count=0)! 이 창 닫고 ARM 탭에서 01:00 대기하세요"
           : "ℹ️ 체크포인트 없이 통과 + 더미 장바구니 비우기 완료 (item_count=0)! 이 창을 닫으세요";
         renderPreloadBanner("#059669", msg, false);
         document.title = "✅ 선풀이 완료 (장바구니 0)";

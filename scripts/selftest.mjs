@@ -270,7 +270,7 @@ for (const reqId of ["mKR", "mUS", "geo", "pollStat", "btnLock", "btnScript", "s
 }
 
 // 15. supreme-cop.latest.user.js v4.9.3: syncOnly/checkout 가드 + 원격 6초 self-disarm 방지 + captcha 복귀/5분대기 + single-submit + preload 기본 off + address2/nextDropUtc
-assert.match(us, /@version\s+4\.9\.4/);
+assert.match(us, /@version\s+4\.9\.5/);
 assert.match(us, /preload:\s*false/);
 assert.match(us, /cfgVer:\s*5/);
 assert.match(us, /function notifyCaptcha\(/);
@@ -559,6 +559,7 @@ assert.equal(plFns.classifyPreloadProbe("https://us.supreme.com/checkpoint?retur
 assert.equal(plFns.classifyPreloadProbe("https://us.supreme.com/checkouts/cn/abc", 200, '<iframe src="https://hcaptcha.com/x">'), "checkpoint");
 assert.equal(plFns.classifyPreloadProbe("https://us.supreme.com/throttle/queue", 200, ""), "queue");
 assert.equal(plFns.classifyPreloadProbe("https://us.supreme.com/checkouts/cn/abc", 200, "<html>ok</html>"), "checkout_open");
+assert.equal(plFns.classifyPreloadProbe("https://us.supreme.com/checkouts/cn/abc/en-us", 403, "<!DOCTYPE html><html><body>Request Forbidden</body>"), "checkout_open", "Shopify Checkout One 의 fetch 403 도 /checkouts/ 도달이면 미오픈 판정 필수");
 assert.equal(plFns.classifyPreloadProbe("https://us.supreme.com/checkouts/cn/abc", 500, ""), "error");
 assert.equal(plFns.isPreloadTab({ hash: "#cop-preload=1" }, "", { getItem: () => null }), true);
 assert.equal(plFns.isPreloadTab({ hash: "" }, "cop-preload-win", { getItem: () => null }), true);
