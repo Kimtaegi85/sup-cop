@@ -89,14 +89,17 @@ if (!SKIP_EU && !DRY_RUN) {
   }
 }
 
-// 2. 새 120분 Sticky 세션 생성 + 실측 (Mobile NY 2개 + Residential 1개)
-const mobCount = DRY_RUN ? 1 : 2;
+// 2. 새 120분 Sticky 세션 생성 + 실측 (Mobile 1회 체크 → 407 시 스킵, Residential v2us 5후보 + v2 1후보 중 최속 2줄 선별)
 const mobResults = [];
-for (let i = 0; i < mobCount; i++) {
-  const line = buildLine(cfg.mobile, null, ttl);
-  const res = benchOne(line);
-  log("Mobile#" + (i + 1) + ": " + res.summary);
-  mobResults.push(res);
+if (cfg.mobile && !cfg.skipMobile) {
+  const rMob = benchOne(buildLine(cfg.mobile, null, ttl));
+  log("Mobile#1: " + rMob.summary);
+  mobResults.push(rMob);
+  if (rMob.ok && !DRY_RUN) {
+    const rMob2 = benchOne(buildLine(cfg.mobile, null, ttl));
+    log("Mobile#2: " + rMob2.summary);
+    mobResults.push(rMob2);
+  }
 }
 const bestMob = mobResults
   .filter((r) => r.ok && !r.hosting)
@@ -104,20 +107,27 @@ const bestMob = mobResults
   || mobResults.find((r) => r.ok)
   || null;
 
-const resiLine = buildLine(cfg.residential, null, ttl);
-const resiRes = benchOne(resiLine);
-log("Resi#1: " + resiRes.summary);
+const resiCands = [];
+const primaryGw = cfg.residential.fallbackGateway || "v2us.proxyempire.io";
+const v2usCount = DRY_RUN ? 2 : 5;
+for (let i = 0; i < v2usCount; i++) {
+  const res = benchOne(buildLine(cfg.residential, primaryGw, ttl));
+  log("Resi-US#" + (i + 1) + ": " + res.summary);
+  resiCands.push(res);
+}
+const resiBackup = benchOne(buildLine(cfg.residential, cfg.residential.gateway, ttl));
+log("Resi-GW: " + resiBackup.summary);
+resiCands.push(resiBackup);
+
+const goodResi = resiCands
+  .filter((r) => r.ok)
+  .sort((a, b) => (Number(a.hosting) - Number(b.hosting)) || (a.warmMs - b.warmMs) || (a.cartMs - b.cartMs));
 
 const chosen = [];
 if (bestMob) chosen.push(bestMob.proxyLine);
-if (resiRes.ok) {
-  if (!bestMob) {
-    // 모바일 소진 시 레지덴셜 v2us 주 + v2 백업
-    const resiPrimary = benchOne(buildLine(cfg.residential, cfg.residential.fallbackGateway || "v2us.proxyempire.io", ttl));
-    log("ResiPrimary: " + resiPrimary.summary);
-    if (resiPrimary.ok) chosen.push(resiPrimary.proxyLine);
-  }
-  chosen.push(resiRes.proxyLine);
+for (const r of goodResi) {
+  if (chosen.length >= 2) break;
+  chosen.push(r.proxyLine);
 }
 
 if (!chosen.length) {

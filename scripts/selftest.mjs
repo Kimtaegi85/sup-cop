@@ -116,18 +116,23 @@ const tMidWeek = computeTiming(NOW, NOW + 3 * 86400e3, 0, 350, 8000, 25, false, 
 assert.equal(tMidWeek.pollMs, 900);
 assert.equal(tMidWeek.rampAtMs, 0);
 
-// 5b. nextPollDelay: T-15초 전환 경계 늦잠 방지 + 0ms 루프 방어 + pollFastMs=0 경계
-const mkPollDelay = build(us, /\/\* poll-delay \*\/[\s\S]*?\n  \}\n/, "nextPollDelay", ["CFG", "jit"]);
-const pdPre = mkPollDelay({ rampAtMs: NOW + 60000, pollMs: 8000, pollFastMs: 900 }, (ms) => ms);
+// 5b. nextPollDelay: T-15초 전환 경계 늦잠 방지 + 정각 10초 골든 버스트(850ms) + 0ms 루프 방어
+const mkPollDelay = build(us, /\/\* poll-delay \*\/[\s\S]*?\n  \}\n/, "nextPollDelay", ["CFG", "jit", "nextDropUtc"]);
+const pdPre = mkPollDelay({ rampAtMs: NOW + 60000, pollMs: 8000, pollFastMs: 1200 }, (ms) => ms, () => NOW + 75000);
 assert.equal(pdPre(NOW), 8000);
-const pdEdge = mkPollDelay({ rampAtMs: NOW + 2500, pollMs: 8000, pollFastMs: 900 }, (ms) => ms);
+const pdEdge = mkPollDelay({ rampAtMs: NOW + 2500, pollMs: 8000, pollFastMs: 1200 }, (ms) => ms, () => NOW + 17500);
 assert.equal(pdEdge(NOW), 2500, "T-15초 2.5초 전이면 8초 자지 말고 정확히 2.5초 후 기상");
-const pdZeroJit = mkPollDelay({ rampAtMs: NOW + 60000, pollMs: 8000, pollFastMs: 900 }, () => 0);
+const pdZeroJit = mkPollDelay({ rampAtMs: NOW + 60000, pollMs: 8000, pollFastMs: 1200 }, () => 0, () => NOW + 75000);
 assert.equal(pdZeroJit(NOW), 50, "극단 지터에서도 0ms 바쁜 루프 금지");
-const pdFast = mkPollDelay({ rampAtMs: NOW - 100, pollMs: 8000, pollFastMs: 900 }, (ms) => ms);
-assert.equal(pdFast(NOW), 900);
-const pdFastZero = mkPollDelay({ rampAtMs: NOW - 100, pollMs: 8000, pollFastMs: 0 }, (ms) => ms);
-assert.equal(pdFastZero(NOW), 150, "pollFastMs=0 이 900 으로 튀지 않고 150 하한 적용");
+const pdFast = mkPollDelay({ rampAtMs: NOW - 100, pollMs: 8000, pollFastMs: 1200 }, (ms) => ms, () => NOW + 14900);
+assert.equal(pdFast(NOW), 1200);
+const pdBurstWake = mkPollDelay({ rampAtMs: NOW - 12500, pollMs: 8000, pollFastMs: 1200 }, (ms) => ms, () => NOW + 2500);
+assert.equal(pdBurstWake(NOW), 500, "T-2.5초 시점에는 T-2초 버스트 시작에 맞춰 정확히 500ms 후 기상");
+const pdBurst = mkPollDelay({ rampAtMs: NOW - 15000, pollMs: 8000, pollFastMs: 1200 }, (ms) => ms, () => NOW);
+const bMs = pdBurst(NOW);
+assert.ok(bMs >= 750 && bMs <= 1030, `정각 T-0초 골든 버스트는 ~850ms 여야 함 (실제 ${bMs})`);
+const pdFastZero = mkPollDelay({ rampAtMs: NOW - 100, pollMs: 8000, pollFastMs: 0 }, (ms) => ms, () => NOW + 14900);
+assert.equal(pdFastZero(NOW), 150, "pollFastMs=0 이 1200 으로 튀지 않고 150 하한 적용");
 
 // 6. armWithScript standby:false, preload iframe top-guard, document-start configFromHash, US PayPal/Submit 가드
 assert.match(ph, /function armWithScript\(\)[\s\S]*?standby:\s*false/);
@@ -228,36 +233,36 @@ const runPanelBoot = (stored) => new Function("LS", "localStorage", panelBootM[0
   { getItem: () => stored },
 );
 const pFresh = runPanelBoot(null);
-assert.equal(pFresh.delay.atc, 350);
-assert.equal(pFresh.delay.pollFast, 1500);
-assert.equal(pFresh.delay.minSubmit, 2200);
+assert.equal(pFresh.delay.atc, 120);
+assert.equal(pFresh.delay.pollFast, 1200);
+assert.equal(pFresh.delay.minSubmit, 1800);
 assert.deepEqual(pFresh.presets, { KR: {}, US: {} }, "신규 부팅 시 presets 기본 객체 초기화");
 const pMig = runPanelBoot(JSON.stringify({ delay: { atc: 2500, chk: 2500, pollFast: 900, jit: 25 } }));
-assert.equal(pMig.delay.atc, 350, "구버전 2500/2500 기본값은 350/350 으로 1회 마이그레이션");
-assert.equal(pMig.delay.chk, 350);
-assert.equal(pMig.delay.pollFast, 1500, "v2 기본값 900ms 는 v3 1500ms 로 1회 마이그레이션");
-const pCustom = runPanelBoot(JSON.stringify({ delay: { v: 3, atc: 2500, chk: 2500, pollFast: 900, jit: 10 }, presets: { US: { "DE": { m: { zone: "DE" } } } } }));
-assert.equal(pCustom.delay.atc, 2500, "v3 에서 사용자가 직접 설정한 2500 은 유지");
-assert.equal(pCustom.delay.pollFast, 900, "v3 에서 사용자가 직접 설정한 900 은 유지");
-assert.equal(pCustom.presets.US.DE.m.zone, "DE", "저장된 presets 보존");
+assert.equal(pMig.delay.atc, 120, "구버전 기본값은 v4 극한 타이밍(120/1200/1800)으로 마이그레이션");
+assert.equal(pMig.delay.chk, 120);
+assert.equal(pMig.delay.pollFast, 1200);
+const pMigV3 = runPanelBoot(JSON.stringify({ delay: { v: 3, atc: 350, chk: 350, pollFast: 1500, minSubmit: 2200, jit: 25 } }));
+assert.equal(pMigV3.delay.atc, 120);
+assert.equal(pMigV3.delay.pollFast, 1200);
+assert.equal(pMigV3.delay.minSubmit, 1800);
+const pCustom = runPanelBoot(JSON.stringify({ delay: { v: 4, atc: 2500, chk: 2500, pollFast: 900, jit: 10 }, presets: { US: { "OR": { m: { zone: "OR" } } } } }));
+assert.equal(pCustom.delay.atc, 2500, "v4 에서 사용자가 직접 설정한 2500 은 유지");
+assert.equal(pCustom.delay.pollFast, 900, "v4 에서 사용자가 직접 설정한 900 은 유지");
+assert.equal(pCustom.presets.US.OR.m.zone, "OR", "저장된 presets 보존");
 
 const loadCfgFn = build(us, /\/\* load-cfg \*\/[\s\S]*?\n  \}\n/, "loadCfg", ["DEFAULT_CFG", "LS", "localStorage"]);
-const DEF_US = { pollMs: 8000, pollFastMs: 1500, atcDelayMs: 350, checkoutDelayMs: 350, atcDelayFastMs: 350, checkoutDelayFastMs: 350, preload: false, preloadMs: 450, minSubmitMs: 2200, cfgVer: 5 };
+const DEF_US = { payment: { usMethod: "card" }, pollMs: 8000, pollFastMs: 1200, atcDelayMs: 120, checkoutDelayMs: 120, atcDelayFastMs: 120, checkoutDelayFastMs: 120, preload: false, preloadMs: 450, minSubmitMs: 1800, cfgVer: 6 };
 const uMig = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ pollMs: 200, pollFastMs: 120, atcDelayMs: 2500, checkoutDelayMs: 2500, atcDelayFastMs: 0, checkoutDelayFastMs: 0, preload: true, preloadMs: 700 }) })();
 assert.deepEqual({ pollMs: uMig.pollMs, pollFastMs: uMig.pollFastMs, atc: uMig.atcDelayMs, chk: uMig.checkoutDelayMs, preload: uMig.preload, pre: uMig.preloadMs, ver: uMig.cfgVer },
-  { pollMs: 8000, pollFastMs: 1500, atc: 350, chk: 350, preload: false, pre: 450, ver: 5 });
-const uMigV3 = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ cfgVer: 3, pollFastMs: 900, preload: true }) })();
-assert.equal(uMigV3.pollFastMs, 1500, "v3 기본값 900ms 는 v4+ 1500ms 로 1회 마이그레이션");
-assert.equal(uMigV3.preload, false, "v3 preload:true 는 v5 기본 preload:false 로 마이그레이션");
-const uMigV4 = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ cfgVer: 4, preload: true }) })();
-assert.equal(uMigV4.preload, false, "v4 preload:true 는 v5 에서 preload:false 로 1회 마이그레이션");
-assert.equal(uMigV4.cfgVer, 5);
-const uCustom = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ cfgVer: 4, pollMs: 200, pollFastMs: 900, atcDelayMs: 2500 }) })();
-assert.equal(uCustom.pollMs, 200, "v4 사용자 커스텀 pollMs 는 유지");
-assert.equal(uCustom.pollFastMs, 900, "v4 사용자 커스텀 pollFastMs 는 유지");
-const uCustomV5 = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ cfgVer: 5, preload: true, pollMs: 200, pollFastMs: 900 }) })();
-assert.equal(uCustomV5.preload, true, "v5 사용자가 명시적으로 켠 preload:true 는 유지");
-assert.equal(uCustomV5.pollMs, 200);
+  { pollMs: 8000, pollFastMs: 1200, atc: 120, chk: 120, preload: false, pre: 450, ver: 6 });
+const uMigV5 = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ cfgVer: 5, pollFastMs: 1500, atcDelayMs: 350, checkoutDelayMs: 350, minSubmitMs: 2200 }) })();
+assert.equal(uMigV5.pollFastMs, 1200);
+assert.equal(uMigV5.atcDelayMs, 120);
+assert.equal(uMigV5.minSubmitMs, 1800);
+assert.equal(uMigV5.cfgVer, 6);
+const uCustomV6 = loadCfgFn(DEF_US, "k", { getItem: () => JSON.stringify({ cfgVer: 6, preload: true, pollMs: 200, pollFastMs: 900, atcDelayMs: 350 }) })();
+assert.equal(uCustomV6.preload, true, "v6 사용자가 명시적으로 켠 preload:true 는 유지");
+assert.equal(uCustomV6.atcDelayMs, 350);
 
 // 14. 패널 보안/프로토콜 가드: innerHTML 0건, strict postMessage origin, syncOnly 페이로드, 필수 ID 보존
 assert.equal(/\.\s*innerHTML\s*=/.test(ph), false, "panel.src.html 에 innerHTML 대입 금지 (XSS 방지)");
@@ -265,14 +270,15 @@ assert.match(ph, /ev\.origin === "https:\/\/www\.paypal\.com" && d\.__cop === "p
 assert.match(ph, /\(ev\.origin === "https:\/\/shop\.supreme\.com" \|\| ev\.origin === "https:\/\/us\.supreme\.com"\) && d\.__cop === "cop-synced"/);
 assert.match(ph, /\(ev\.origin === "https:\/\/shop\.supreme\.com" \|\| ev\.origin === "https:\/\/us\.supreme\.com"\) && d\.__cop === "cop-captcha"/);
 assert.match(ph, /function preSyncStore\(\)[\s\S]*?syncOnly:\s*true/);
-for (const reqId of ["mKR", "mUS", "geo", "pollStat", "btnLock", "btnScript", "secDrop", "dropItems", "items", "targets", "tgtChips", "btnArm", "btnWatch", "btnStop", "btnStandby", "btnRemoteArm", "btnRemoteStop", "email", "firstName", "lastName", "address1", "city", "zone", "postalCode", "phone", "cardNumber", "cardExp", "cardCvv", "cardName", "ghToken", "log", "bnGeo", "cop-cockpit"]) {
+for (const reqId of ["mKR", "mUS", "geo", "pollStat", "btnLock", "btnScript", "secDrop", "dropItems", "items", "targets", "tgtChips", "btnArm", "btnWatch", "btnStop", "btnStandby", "btnRemoteArm", "btnRemoteStop", "email", "firstName", "lastName", "address1", "city", "zone", "postalCode", "phone", "usPayMethod", "cardNumber", "cardExp", "cardCvv", "cardName", "ghToken", "log", "bnGeo", "cop-cockpit"]) {
   assert.ok(ph.includes(`id="${reqId}"`), `panel.src.html 필수 ID 누락: ${reqId}`);
 }
 
-// 15. supreme-cop.latest.user.js v4.9.3: syncOnly/checkout 가드 + 원격 6초 self-disarm 방지 + captcha 복귀/5분대기 + single-submit + preload 기본 off + address2/nextDropUtc
-assert.match(us, /@version\s+4\.9\.5/);
+// 15. supreme-cop.latest.user.js v4.9.6: 극한 타이밍 + US 카드 직결/PayPal 선택 + syncOnly/checkout/captcha/safe-preload 가드
+assert.match(us, /@version\s+4\.9\.6/);
 assert.match(us, /preload:\s*false/);
-assert.match(us, /cfgVer:\s*5/);
+assert.match(us, /cfgVer:\s*6/);
+assert.match(us, /function wantsUsCard\(/);
 assert.match(us, /function notifyCaptcha\(/);
 assert.match(us, /waitUntil\(\(\) => !hasCaptcha\(\), 300000, 300\)/);
 assert.match(us, /if \(!hasCaptcha\(\)\)\s*\{\s*notifyCaptcha\(false, "복귀"\)/);

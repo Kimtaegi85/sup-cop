@@ -502,7 +502,15 @@
         </div>
 
         <div class="sep-note us" id="payMarketNote">
-          미국(US) 드랍은 <b>PayPal 세션 원터치</b>가 가장 빠릅니다. 아래 카드 정보는 PayPal 실패 시 폴백용(선택)입니다.
+          미국(US) 결제: <b>카드 직결(약 2초)</b> 또는 <b>PayPal(약 7초, AVS 안전)</b>을 아래에서 선택합니다.
+        </div>
+
+        <div id="usPayMethodWrap">
+          <label>US 결제 방식</label>
+          <select id="usPayMethod">
+            <option value="card">카드 직결 (초고속 · ~2초, 국민 등 해외결제 카드)</option>
+            <option value="paypal">PayPal 원터치 (안전 · ~7초, 카드 AVS 거절 대비)</option>
+          </select>
         </div>
 
         <label>
@@ -600,14 +608,14 @@
           <button id="btnResetTiming" class="xs">권장 기본값 복원</button>
         </div>
         <div class="row" style="margin-top:0">
-          <div style="flex:1"><label>담기 전 지연 (ms)</label><input id="atcDelay" type="number" value="350"></div>
-          <div style="flex:1"><label>체크아웃 전 지연 (ms)</label><input id="chkDelay" type="number" value="350"></div>
-          <div style="flex:1"><label>제출 최소 체류 (ms)</label><input id="minSubmit" type="number" value="2200"></div>
+          <div style="flex:1"><label>담기 전 지연 (ms)</label><input id="atcDelay" type="number" value="120"></div>
+          <div style="flex:1"><label>체크아웃 전 지연 (ms)</label><input id="chkDelay" type="number" value="120"></div>
+          <div style="flex:1"><label>제출 최소 체류 (ms)</label><input id="minSubmit" type="number" value="1800"></div>
         </div>
         <div class="row">
           <div style="flex:1"><label>드랍 전 폴링 (ms)</label><input id="rampStart" type="number" value="8000"></div>
-          <div style="flex:1"><label>드랍 시 폴링 (ms)</label><input id="pollFast" type="number" value="1500"></div>
-          <div style="flex:1"><label>지터 (%)</label><input id="jitter" type="number" value="25"></div>
+          <div style="flex:1"><label>드랍 시 폴링 (ms)</label><input id="pollFast" type="number" value="1200"></div>
+          <div style="flex:1"><label>지터 (%)</label><input id="jitter" type="number" value="20"></div>
         </div>
         <p class="muted" style="margin:10px 0 0;line-height:1.55">
           실측 빅드랍 기준(AMNotify·SupremeCommunity FW23~FW26): <b>T-5~7분 시작 → 드랍 전 폴링 8초(429 방지) → T-15초에 0.9초(RTT 포함 ~1.3초)</b>,
@@ -665,7 +673,7 @@ const MCP_CHECKOUT = { US: "https://us-production.myshopify.com" };
 const PROFILE_URL = "https://shopify.dev/ucp/agent-profiles/examples/2026-08-25/cart-and-checkout.json";
 const LS = "cop.app.v1";
 
-const DEF_DELAY = { v: 3, atc: 350, chk: 350, jit: 25, pollSlow: 8000, pollFast: 1500, minSubmit: 2200 };
+const DEF_DELAY = { v: 4, atc: 120, chk: 120, jit: 20, pollSlow: 8000, pollFast: 1200, minSubmit: 1800 };
 const S = {
   market: "KR", cfg: load(), items: [], auto: null, watch: null,
   queue: 0, busy: false, geoUS: false, known: new Set(), pick: {}, booted: false,
@@ -677,10 +685,17 @@ function load(){
   try {
     const j = JSON.parse(localStorage.getItem(LS)||"{}");
     const d = Object.assign({}, DEF_DELAY, j.delay || {});
-    // 구버전(v1) 2500/2500 및 v2 기본값 900ms 만 1회 안전 마이그레이션
+    // 구버전(v1~v3) 기본값 안전 마이그레이션
     if ((j.delay?.v || 0) < 2 && d.atc === 2500 && d.chk === 2500) { d.atc = DEF_DELAY.atc; d.chk = DEF_DELAY.chk; }
     if ((j.delay?.v || 0) < 3 && d.pollFast === 900) d.pollFast = DEF_DELAY.pollFast;
-    d.v = 3;
+    if ((j.delay?.v || 0) < 4) {
+      if (d.atc === 350) d.atc = DEF_DELAY.atc;
+      if (d.chk === 350) d.chk = DEF_DELAY.chk;
+      if (d.pollFast === 1500) d.pollFast = DEF_DELAY.pollFast;
+      if (d.minSubmit === 2200) d.minSubmit = DEF_DELAY.minSubmit;
+      if (d.jit === 25) d.jit = DEF_DELAY.jit;
+    }
+    d.v = DEF_DELAY.v;
     const ubm = Object.assign({ KR: j.updatedAt || 0, US: j.updatedAt || 0 }, j.updatedByMarket || {});
     return Object.assign({ m:{KR:{},US:{}}, p:{KR:{},US:{}}, targets:{KR:"",US:""}, presets:{KR:{},US:{}}, activePreset:{KR:"",US:""}, euSynced:{} }, j, { delay: d, updatedByMarket: ubm });
   } catch { return { m:{KR:{},US:{}}, p:{KR:{},US:{}}, targets:{KR:"",US:""}, presets:{KR:{},US:{}}, activePreset:{KR:"",US:""}, euSynced:{}, updatedByMarket:{KR:0,US:0}, delay: Object.assign({}, DEF_DELAY) }; }
@@ -753,12 +768,16 @@ function loadForm(){
   document.getElementById("jitter").value = S.cfg.delay.jit;
   document.getElementById("krOnly").style.display = S.market === "KR" ? "" : "none";
   document.getElementById("secMCP").style.display = S.market === "US" ? "" : "none";
+  const umWrap = document.getElementById("usPayMethodWrap");
+  if (umWrap) umWrap.style.display = S.market === "US" ? "" : "none";
+  const umSel = document.getElementById("usPayMethod");
+  if (umSel) umSel.value = p.usMethod || ((p.cardNumber || "").replace(/\s/g, "") ? "card" : "paypal");
 
   const note = document.getElementById("payMarketNote");
   if (note) {
     note.className = "sep-note " + (S.market === "US" ? "us" : "kr");
     note.textContent = S.market === "US"
-      ? "미국(US) 드랍은 PayPal 세션 원터치가 가장 빠릅니다. 아래 카드 정보는 PayPal 실패 시 폴백용(선택)입니다."
+      ? "미국(US) 결제: 카드 직결(약 2초, 빠름) 또는 PayPal(약 7초, AVS 안전)을 아래에서 선택합니다."
       : "한국(KR) 스토어 결제용 카드 및 통관고유부호 정보입니다. 결제 시 3DS/앱카드 승인은 폰으로 처리합니다.";
   }
 
@@ -782,8 +801,10 @@ function readForm(){
     const v = (document.getElementById(k).value||"").trim();
     if (/card|dob|pin2|customs/.test(k)) S.cfg.p[S.market][k] = v; else S.cfg.m[S.market][k] = v;
   }
+  const umSel = document.getElementById("usPayMethod");
+  if (S.market === "US" && umSel) S.cfg.p[S.market].usMethod = umSel.value || "card";
   S.cfg.targets[S.market] = document.getElementById("targets").value;
-  S.cfg.delay.v = 2;
+  S.cfg.delay.v = DEF_DELAY.v;
   S.cfg.delay.atc = readNumInput("atcDelay", DEF_DELAY.atc);
   S.cfg.delay.chk = readNumInput("chkDelay", DEF_DELAY.chk);
   S.cfg.delay.minSubmit = readNumInput("minSubmit", DEF_DELAY.minSubmit);
@@ -809,7 +830,8 @@ function profilePayload(){
 }
 function paymentPayload(){
   const p = S.cfg.p[S.market] || {};
-  return { number:(p.cardNumber||"").replace(/\s/g,""), exp:p.cardExp||"", cvv:p.cardCvv||"",
+  const num = (p.cardNumber||"").replace(/\s/g,"");
+  return { usMethod: p.usMethod || (num ? "card" : "paypal"), number:num, exp:p.cardExp||"", cvv:p.cardCvv||"",
            nameOnCard:p.cardName||"", dob:p.dob||"", pin2:p.pin2||"", customsCode:p.customsCode||"" };
 }
 
@@ -2622,6 +2644,7 @@ for (const k of ["atcDelay","chkDelay","minSubmit","rampStart","pollFast","jitte
   const el = document.getElementById(k);
   if (el) el.addEventListener("input", () => { renderPreflight(); scheduleSave(); });
 }
+{ const um = document.getElementById("usPayMethod"); if (um) um.addEventListener("change", () => { readForm(); }); }
 
 window.addTargetFromName = addTargetFromName;
 window.armWithScript = armWithScript;

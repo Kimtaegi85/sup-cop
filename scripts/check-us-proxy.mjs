@@ -172,14 +172,13 @@ async function benchKeepAlive(proxy) {
   try {
     const r1 = await httpsGet(agent, "/pages/shop", 6000);
     const r2 = await httpsGet(agent, "/pages/shop", 6000);
-    const r3 = await httpsGet(agent, "/pages/shop", 6000);
     const cart = await httpsGet(agent, "/cart.js", 4000);
     const chk = await httpsGet(agent, "/checkout", 4000);
-    const warmMed = Math.round((r2.ms + r3.ms) / 2);
-    const jitter = Math.abs(r3.ms - r2.ms);
-    const ok = r1.status === 200 && r2.status === 200 && r3.status === 200 && r2.body.includes('id="products-json"') &&
+    const warmMed = r2.ms;
+    const jitter = Math.abs(r2.ms - cart.ms);
+    const ok = r1.status === 200 && r2.status === 200 && r2.body.includes('id="products-json"') &&
       cart.status === 200 && !cart.cf && chk.status === 302 && chk.loc.includes("us.supreme.com/checkouts/") && !chk.cf;
-    return { proxy, ok, connMs, shopMs: [r1.ms, r2.ms, r3.ms], warmMed, jitter, cartMs: cart.ms, chkMs: chk.ms };
+    return { proxy, ok, connMs, shopMs: [r1.ms, r2.ms], warmMed, jitter, cartMs: cart.ms, chkMs: chk.ms };
   } catch (e) {
     return { proxy, ok: false, err: e.message };
   } finally {

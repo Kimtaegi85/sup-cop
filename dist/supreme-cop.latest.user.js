@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Supreme Drop Cop (KR/US)
 // @namespace    aside.supreme.cop
-// @version      4.9.5
+// @version      4.9.6
 // @description  슈프림 드랍 감지 -> 사이즈 선택 -> 카트 담기 -> 체크아웃 자동입력 (KR Global-e / US Shopify)
 // @match        https://shop.supreme.com/*
 // @match        https://us.supreme.com/*
@@ -62,6 +62,7 @@
       phone: "",
     },
     payment: {
+      usMethod: "card", // "card" (US 카드 직결 ~2초) | "paypal" (PayPal 원터치 ~7초)
       number: "",
       exp: "",          // MM/YY
       cvv: "",
@@ -73,12 +74,12 @@
     autoSubmit: false,
     clearCartOnArm: true,
     pollMs: 8000,         // 드랍 전(T-15초 이전) 완만 폴링 (429 local_rate_limited 방지)
-    pollFastMs: 1500,     // 드랍 구간(T-15초 이후) 폴링 (Cybersole/SwiftSole 429 회피 + 빠른 큐 진입 균형)
+    pollFastMs: 1200,     // 드랍 구간(T-15초 이후) 고속 폴링 (정각 T-2~T+8초는 850ms 버스트)
     autoArm: false,
     leadMs: 90000,
-    atcDelayMs: 350,      // 감지 직후 담기 지연 (preloadMs 와 겹침)
-    checkoutDelayMs: 350, // 담기 후 /checkout 큐 진입 지연
-    minSubmitMs: 2200,    // 체크아웃 페이지 최소 체류(ms, <2초 제출 항봇/ghost 방어)
+    atcDelayMs: 120,      // 감지 직후 담기 지연
+    checkoutDelayMs: 120, // 담기 후 /checkout 큐 진입 지연
+    minSubmitMs: 1800,    // 체크아웃 페이지 최소 체류(ms, <1.5초 제출 항봇/ghost 방어)
     preload: false,       // 숨은 iframe(/products/*) 기본 비활성 (실제 Chrome 세션 보유로 불필요 중복요청 방지)
     preloadMs: 450,
     standby: false,       // ARM 없이 트리거만 대기
@@ -87,11 +88,11 @@
     ghToken: "",
     statePath: "https://api.github.com/repos/Kimtaegi85/sup-cop/contents/state.json",
     rampAtMs: 0,          // 이 시각(T-15초)부터 완만 폴링 -> 고속 폴링 전환
-    atcDelayFastMs: 350,
-    checkoutDelayFastMs: 350,
-    jitter: 0.25,
+    atcDelayFastMs: 120,
+    checkoutDelayFastMs: 120,
+    jitter: 0.20,
     mcpFallback: true,
-    cfgVer: 5,
+    cfgVer: 6,
   };
 
   const LS = "supremeCopCfg.v2." + MARKET;
@@ -102,7 +103,8 @@
     try {
       const raw = JSON.parse(localStorage.getItem(LS) || "{}");
       const c = Object.assign({}, DEFAULT_CFG, raw);
-      // v4.7 이전 기본값(200/120/2500/700), v4.9.1 이전 900ms, v4.9.3 이전 preload:true 안전 마이그레이션
+      c.payment = Object.assign({}, DEFAULT_CFG.payment, raw.payment || {});
+      // 구버전 기본값 안전 마이그레이션 (v3~v6)
       if ((raw.cfgVer || 0) < 3) {
         if (c.pollMs === 200) c.pollMs = DEFAULT_CFG.pollMs;
         if (c.pollFastMs === 120) c.pollFastMs = DEFAULT_CFG.pollFastMs;
@@ -114,7 +116,15 @@
       }
       if ((raw.cfgVer || 0) < 4 && c.pollFastMs === 900) c.pollFastMs = DEFAULT_CFG.pollFastMs;
       if ((raw.cfgVer || 0) < 5 && c.preload === true) c.preload = false;
-      c.cfgVer = 5;
+      if ((raw.cfgVer || 0) < 6) {
+        if (c.pollFastMs === 1500) c.pollFastMs = DEFAULT_CFG.pollFastMs;
+        if (c.atcDelayMs === 350) c.atcDelayMs = DEFAULT_CFG.atcDelayMs;
+        if (c.checkoutDelayMs === 350) c.checkoutDelayMs = DEFAULT_CFG.checkoutDelayMs;
+        if (c.atcDelayFastMs === 350) c.atcDelayFastMs = DEFAULT_CFG.atcDelayFastMs;
+        if (c.checkoutDelayFastMs === 350) c.checkoutDelayFastMs = DEFAULT_CFG.checkoutDelayFastMs;
+        if (c.minSubmitMs === 2200) c.minSubmitMs = DEFAULT_CFG.minSubmitMs;
+      }
+      c.cfgVer = 6;
       return c;
     } catch (e) {
       return Object.assign({}, DEFAULT_CFG);
@@ -464,10 +474,13 @@
   /* poll-delay */
   function nextPollDelay(now) {
     let ramp = CFG.rampAtMs;
-    if ((!ramp || ramp < now - 3600e3) && typeof nextDropUtc === "function") {
-      const drop = nextDropUtc();
-      const rem = drop - now;
-      if (drop > 0 && rem > 15000 && rem <= 3 * 3600e3) ramp = drop - 15000;
+    let drop = 0;
+    if (typeof nextDropUtc === "function") {
+      drop = nextDropUtc(now);
+      if (!ramp || ramp < now - 3600e3) {
+        const rem = drop - now;
+        if (drop > 0 && rem > 15000 && rem <= 3 * 3600e3) ramp = drop - 15000;
+      }
     }
     const preDrop = !!(ramp && now < ramp);
     if (preDrop) {
@@ -475,7 +488,15 @@
       // T-15초 전환 시점을 넘겨서 늦잠 자지 않도록 정확히 rampAtMs 에 맞춰 깨어난다
       return Math.max(50, Math.min(wait, ramp - now));
     }
-    return Math.max(150, jit(CFG.pollFastMs ?? 900));
+    // 드랍 정각 골든 10초 구간(T-2초 ~ T+8초): 850ms 단기 버스트 (총 ~11회, 429 안전)
+    const burstStart = drop > 0 ? drop - 2000 : (ramp > 0 ? ramp + 13000 : 0);
+    const burstEnd = burstStart > 0 ? burstStart + 10000 : 0;
+    if (burstStart > 0 && now >= burstStart && now <= burstEnd) {
+      return Math.max(150, Math.min(Math.max(150, jit(CFG.pollFastMs ?? 1200)), Math.round(850 * (0.9 + Math.random() * 0.2))));
+    }
+    const fast = Math.max(150, jit(CFG.pollFastMs ?? 1200));
+    if (burstStart > now && burstStart - now < fast) return Math.max(50, burstStart - now);
+    return fast;
   }
 
   function startPolling() {
@@ -1745,7 +1766,7 @@
     const gen = ++STATE.preloadGen;
     syncPreloadBtn();
     setPreloadPopupStatus(pop, "⚡ 체크포인트 선풀이 준비 중…", "재고 있는 저가 더미 상품을 찾고 있습니다. 절대로 자동결제하지 않습니다.", "#60a5fa");
-    log("=== Safe Preload 시작 (체크포인트 감시 · 최대 15회 · T-25초 자동종료) ===", "q");
+    log("=== Safe Preload 시작 (체크포인트 감시 · 7초 간격 최대 25회 · T-25초 자동종료) ===", "q");
 
     const cat = await readCatalog();
     if (!STATE.preloadActive || gen !== STATE.preloadGen) return;
@@ -1756,7 +1777,7 @@
     }
     log(`선풀이 더미 선택: ${dummy.title} (${dummy.sizeTitle || dummy.vid})`, "q");
 
-    const maxProbes = 15;
+    const maxProbes = 25;
     for (let n = 1; n <= maxProbes; n++) {
       if (!STATE.preloadActive || gen !== STATE.preloadGen) return;
       if (pop.closed) {
@@ -1781,7 +1802,7 @@
         addOk = ar.ok;
       } catch (e) {}
       if (!addOk) {
-        log(`선풀이 #${n} 더미 담기 실패 — 10초 후 재시도`, "warn");
+        log(`선풀이 #${n} 더미 담기 실패 — 7초 후 재시도`, "warn");
       } else {
         STATE.preloadDirty = true;
         let kind = "error";
@@ -1811,14 +1832,14 @@
         const clr = await clearCartVerified(2);
         STATE.preloadDirty = !clr.ok;
         const msg = kind === "checkout_open"
-          ? `#${n}/${maxProbes} 아직 체크포인트 미오픈 (장바구니 ${clr.ok ? "0 확인" : "주의"}) — 10초 후 재확인`
-          : `#${n}/${maxProbes} 체크아웃 프로브 오류 (장바구니 ${clr.ok ? "0 확인" : "주의"}) — 10초 후 재확인`;
+          ? `#${n}/${maxProbes} 아직 체크포인트 미오픈 (장바구니 ${clr.ok ? "0 확인" : "주의"}) — 7초 후 재확인`
+          : `#${n}/${maxProbes} 체크아웃 프로브 오류 (장바구니 ${clr.ok ? "0 확인" : "주의"}) — 7초 후 재확인`;
         log("선풀이 " + msg, kind === "checkout_open" ? "q" : "warn");
         setPreloadPopupStatus(pop, `⏳ 체크포인트 대기 중 (#${n}/${maxProbes})`, msg + " · 열리면 이 창에 바로 hCaptcha가 뜹니다.", "#94a3b8");
       }
 
-      // 10초 대기 (500ms 단위로 중지/팝업닫힘/T-25초 체크)
-      for (let t = 0; t < 20; t++) {
+      // 7초 대기 (500ms 단위로 중지/팝업닫힘/T-25초 체크)
+      for (let t = 0; t < 14; t++) {
         await sleep(500);
         if (!STATE.preloadActive || gen !== STATE.preloadGen) return;
         if (pop.closed) { await stopSafePreload("선풀이 팝업이 닫혀 감시 종료"); return; }
@@ -1828,7 +1849,7 @@
         }
       }
     }
-    await stopSafePreload("선풀이 최대 확인 횟수(15회) 완료 — 장바구니 0 확인됨");
+    await stopSafePreload("선풀이 최대 확인 횟수(25회) 완료 — 장바구니 0 확인됨");
   }
 
   function renderPreloadBanner(bg, text, showClearBtn) {
@@ -2133,13 +2154,13 @@
       // 상단 Express(PAYPAL_EXPRESS-iframe) 가 아닌 하단 결제 버튼(PAY_WITH_PAYPAL-iframe)만 정확히 클릭
       const sel = 'iframe#PAY_WITH_PAYPAL-iframe, iframe[name="PAY_WITH_PAYPAL-iframe"], iframe[src*="wallet=PAY_WITH_PAYPAL"]';
       await waitFor(sel, 5000);
-      for (let i = 0; i < 24 && !clicked; i++) {
+      for (let i = 0; i < 50 && !clicked; i++) {
         const frames = [...document.querySelectorAll(sel)];
         for (const f of frames) {
           try { f.contentWindow.postMessage({ __cop: "paypal", wallet: "PAY_WITH_PAYPAL" }, "https://checkout.shopify.com"); } catch (e) {}
         }
         if (frames.length && i === 0) log("PayPal 결제 버튼 클릭 요청", "q");
-        await sleep(250);
+        await sleep(100);
       }
     } finally {
       window.removeEventListener("message", onMsg);
@@ -2158,8 +2179,22 @@
     });
   }
 
+  function wantsUsCard() {
+    return MARKET === "US" && CFG.payment?.usMethod === "card" && !!String(CFG.payment?.number || "").replace(/\s/g, "");
+  }
+
   async function selectPayment() {
     if (MARKET === "US") {
+      if (wantsUsCard()) {
+        const cc = await waitFor('[id="payment-tiles-creditCards"]', 8000);
+        if (cc) {
+          if (!cc.checked) { cc.click(); await sleep(120); }
+          log("결제수단: card (US 직결)", "q");
+        } else {
+          log("US 카드 타일 못 찾음", "err");
+        }
+        return;
+      }
       const pp = await waitFor('[id="payment-tiles-PAYPAL_EXPRESS"]', 8000);
       if (pp) {
         if (!pp.checked) { pp.click(); await sleep(150); }
@@ -2387,15 +2422,16 @@
 
     // 배송 조회 동안 결제수단/카드/통관부호/동의를 병렬로 밀어넣는다
     await payP;
+    const usCardPref = wantsUsCard();
     const prefTileSel = MARKET === "US"
-      ? "payment-tiles-PAYPAL_EXPRESS"
+      ? (usCardPref ? "payment-tiles-creditCards" : "payment-tiles-PAYPAL_EXPRESS")
       : "payment-tiles-More Payment Options";
     let prefTile = document.getElementById(prefTileSel);
-    if (MARKET === "US" && !prefTile) {
+    if (MARKET === "US" && !prefTile && !usCardPref) {
       const hasCard = !!(CFG.payment && String(CFG.payment.number || "").replace(/\s/g, ""));
       if (hasCard) {
         const ccTile = await waitFor("#payment-tiles-creditCards", 3000);
-        if (ccTile && !ccTile.checked) { ccTile.click(); await sleep(300); log("PayPal 타일 없음 — 카드로 진행", "warn"); }
+        if (ccTile && !ccTile.checked) { ccTile.click(); await sleep(200); log("PayPal 타일 없음 — 카드로 진행", "warn"); }
       } else {
         log("PayPal 타일 미표시(카드 미입력) — PayPal 재대기", "warn");
         await selectPayment();
@@ -2439,9 +2475,9 @@
       const ok = await waitCaptchaClear("제출 직전");
       if (!ok) return;
     }
-    // 체크아웃 페이지 체류가 최소 체류시간 미만이면 Shopify 항봇/ghost 방어를 위해 상향 지터로 하한선을 보장한다
+    // 체크아웃 페이지 체류가 최소 체류시간 미만이면 Shopify 항봇/ghost 방어를 위해 상향 지터(최대 +12%)로 하한선을 보장한다
     const minStay = CFG.minSubmitMs > 0
-      ? CFG.minSubmitMs + Math.round(Math.random() * CFG.minSubmitMs * Math.max(0, CFG.jitter || 0))
+      ? CFG.minSubmitMs + Math.round(Math.random() * CFG.minSubmitMs * Math.min(0.12, Math.max(0, CFG.jitter || 0.1)))
       : 0;
     const stayLeft = minStay - (Date.now() - chkStart);
     if (stayLeft > 0) {
