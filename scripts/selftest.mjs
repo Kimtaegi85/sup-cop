@@ -275,7 +275,7 @@ for (const reqId of ["mKR", "mUS", "geo", "pollStat", "btnLock", "btnScript", "s
 }
 
 // 15. supreme-cop.latest.user.js v4.9.6: 극한 타이밍 + US 카드 직결/PayPal 선택 + syncOnly/checkout/captcha/safe-preload 가드
-assert.match(us, /@version\s+4\.9\.8/);
+assert.match(us, /@version\s+4\.9\.9/);
 assert.match(us, /preload:\s*false/);
 assert.match(us, /cfgVer:\s*6/);
 assert.match(us, /function wantsUsCard\(/);
@@ -576,4 +576,23 @@ assert.ok(
   "Safe Preload 팝업은 /checkouts/ 자동결제 라우트보다 앞에서 격리되어야 함"
 );
 
-console.log(`selftest ok (${cases.length} target cases, ${sizePairs.length} sizes, delayFor, myState, timing, boot/migrations, US checkout/PayPal/shipping/helper v2.8/syncOnly/remote-eval/captcha/ext-auth/preflight/security/EU-auto/safe-preload guards, panel syntax)`);
+// 19. 블랙박스 플라이트 로그 (v4.9.9: 페이지 이동·리다이렉트 전 구간 localStorage 영속 기록 + 500건 상한)
+const recFlight = build(us, /\/\* flight-log \*\/[\s\S]*?\n  \}\n/, "recordFlight", ["FLIGHT_KEY", "FLIGHT_MAX", "MARKET", "location"])(
+  "cop.flightLog.v1", 3, "US", { pathname: "/checkpoint" }
+);
+{
+  const bag = {};
+  const mockSt = { getItem: (k) => bag[k] || null, setItem: (k, v) => { bag[k] = v; } };
+  recFlight("page_boot", { preloadTab: false }, mockSt);
+  recFlight("preload_probe", { n: 1, kind: "checkpoint" }, mockSt);
+  recFlight("atc", { status: 200, ok: true }, mockSt);
+  recFlight("paypal_click", { ok: true }, mockSt);
+  const arr = JSON.parse(bag["cop.flightLog.v1"]);
+  assert.equal(arr.length, 3, "FLIGHT_MAX 상한 초과 시 오래된 항목부터 잘라야 함");
+  assert.equal(arr[0].ev, "preload_probe");
+  assert.equal(arr[2].ev, "paypal_click");
+  assert.equal(arr[2].path, "/checkpoint");
+  assert.ok(/^\d{2}:\d{2}:\d{2}\.\d{3}$/.test(arr[2].kst), "KST 밀리초 타임스탬프 형식 확인");
+}
+
+console.log(`selftest ok (${cases.length} target cases, ${sizePairs.length} sizes, delayFor, myState, timing, boot/migrations, US checkout/PayPal/shipping/helper v2.8/syncOnly/remote-eval/captcha/ext-auth/preflight/security/EU-auto/safe-preload/flight-log guards, panel syntax)`);

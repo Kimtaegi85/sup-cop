@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Supreme Drop Cop (KR/US)
 // @namespace    aside.supreme.cop
-// @version      4.9.8
+// @version      4.9.9
 // @description  슈프림 드랍 감지 -> 사이즈 선택 -> 카트 담기 -> 체크아웃 자동입력 (KR Global-e / US Shopify)
 // @match        https://shop.supreme.com/*
 // @match        https://us.supreme.com/*
@@ -175,12 +175,50 @@
     return fetch(url, o);
   }
 
-  /* ---------------- 유틸 ---------------- */
+  /* ---------------- 유틸 + 블랙박스 플라이트 로그 ---------------- */
+
+  const FLIGHT_KEY = "cop.flightLog.v1";
+  const FLIGHT_MAX = 500;
+
+  /* flight-log */
+  function recordFlight(ev, data, storage) {
+    try {
+      const st = storage || (typeof localStorage !== "undefined" ? localStorage : null);
+      if (!st) return;
+      const now = Date.now();
+      const kst = new Date(now).toLocaleTimeString("ko-KR", { hour12: false, timeZone: "Asia/Seoul" }) + "." + String(now % 1000).padStart(3, "0");
+      const arr = JSON.parse(st.getItem(FLIGHT_KEY) || "[]");
+      arr.push({
+        ts: now,
+        kst,
+        m: typeof MARKET === "string" ? MARKET : "",
+        path: typeof location !== "undefined" ? String(location.pathname || "").slice(0, 60) : "",
+        ev: String(ev || "ev"),
+        d: data != null ? data : undefined,
+      });
+      if (arr.length > FLIGHT_MAX) arr.splice(0, arr.length - FLIGHT_MAX);
+      st.setItem(FLIGHT_KEY, JSON.stringify(arr));
+    } catch (e) {}
+  }
+
+  function exportFlightLog() {
+    try {
+      const raw = localStorage.getItem(FLIGHT_KEY) || "[]";
+      const blob = new Blob([raw], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `sup-cop-flight-${MARKET}-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      log("블랙박스 로그 JSON 다운로드 완료", "ok");
+    } catch (e) {}
+  }
 
   function log(msg, cls) {
     const line = `[${new Date().toLocaleTimeString("ko-KR")}] ${msg}`;
     STATE.logLines.push(line);
     if (STATE.logLines.length > 200) STATE.logLines.shift();
+    recordFlight("log", { msg: String(msg), cls: cls || "" });
     console.log("[cop]", msg);
     const box = document.getElementById("cop-log");
     if (box) {
@@ -408,12 +446,14 @@
       const back = Math.min(4000, 400 * Math.pow(1.7, STATE.queue));
       const ra = Math.min(15000, r.retryAfter || 0);
       const wait = Math.max(back, ra);
+      recordFlight("poll_queue", { status: r.status || 0, retryAfter: r.retryAfter || 0, waitMs: Math.round(wait), qCount: STATE.queue });
       if (ra > back) log(`retry-after ${Math.round(ra / 1000)}s 준수`, "q");
       STATE.queueUntil = Date.now() + wait;
       log(`큐 감지 (${r.status || "html"}) → ${Math.round(wait)}ms 대기`, "q");
       return;
     }
     if (r.error) {
+      recordFlight("poll_error", { error: String(r.error).slice(0, 120) });
       STATE.queueUntil = Date.now() + 500;
       return;
     }
@@ -435,6 +475,23 @@
       let execRes = null;
       if (candidates.length) {
         wins = pickCatalogHits(candidates);
+        if (freshProds.length) {
+          recordFlight("drop_fresh_products", {
+            freshCount: freshProds.length,
+            restockCount: restockProds.length,
+            matchedCount: wins.length,
+            matched: wins.map((w) => ({ title: w.title, color: w.color, size: w.pick?.title, vid: w.pick?.id })),
+            keyItems: freshProds
+              .filter((p) => /box|logo|virgil|pan|african|flag|sweat|hood/i.test((p.title || "") + " " + (p.color || "")))
+              .map((p) => ({
+                title: p.title,
+                color: p.color,
+                handle: p.handle,
+                avail: (p.variants || []).filter((v) => v.available).map((v) => v.title),
+              })),
+            sampleTitles: freshProds.slice(0, 25).map((p) => `${p.title}${p.color ? " (" + p.color + ")" : ""}`),
+          });
+        }
         if (wins.length) {
           log(`타깃 ${wins.length}개 매칭 (신규 ${freshProds.length} / 재입고 ${restockProds.length})`, "ok");
           tgSend(`[${MARKET}] 타깃 ${wins.length}개 매칭: ` + wins.map((w) => `${w.title}(${w.color || "-"}) ${w.pick.title}`).join(", "));
@@ -811,6 +868,7 @@
 
   async function addToCart(variantId, qty, allowMcp) {
     for (let attempt = 0; attempt < 4; attempt++) {
+      const t0 = Date.now();
       try {
         const res = await fetch("/cart/add.js", {
           method: "POST",
@@ -818,7 +876,12 @@
           body: JSON.stringify({ items: [{ id: Number(variantId), quantity: qty }] }),
         });
         const txt = await res.text();
-        if (res.ok) { log("담기 성공", "ok"); tgSend(`[${MARKET}] 담기 성공 (#${variantId})`); beep(2); flashTitle("ADDED"); return "ok"; }
+        const ms = Date.now() - t0;
+        if (res.ok) {
+          recordFlight("atc", { vid: String(variantId), status: res.status, ms, ok: true });
+          log("담기 성공", "ok"); tgSend(`[${MARKET}] 담기 성공 (#${variantId})`); beep(2); flashTitle("ADDED"); return "ok";
+        }
+        recordFlight("atc", { vid: String(variantId), status: res.status, ms, ok: false, attempt, snippet: txt.slice(0, 140) });
 
         if (res.status === 422 || /sold out|cannot add/i.test(txt)) { log("담기 실패: 품절/제한 (422)", "err"); return "oos"; }
         if (looksQueued(res.status, txt)) {
@@ -1411,6 +1474,7 @@
         <span id="cop-market">—</span>
         <span id="cop-cd" title="다음 드랍 카운트다운">T---:--:--</span>
         <span id="cop-status-txt" class="st">IDLE</span>
+        <button id="cop-export-log" type="button" title="블랙박스 전체 로그 JSON 저장">📋</button>
         <button id="cop-min" type="button">–</button>
       </div>
       <div class="bd">
@@ -1590,6 +1654,7 @@
       wrap.style.display = open ? "none" : "block";
       el.querySelector("#cop-edit-toggle").textContent = open ? "설정 ▾" : "설정 ▴";
     };
+    el.querySelector("#cop-export-log").onclick = () => exportFlightLog();
     el.querySelector("#cop-min").onclick = () => {
       const bd = el.querySelector(".bd");
       const hide = bd.style.display !== "none";
@@ -1824,12 +1889,16 @@
         STATE.preloadDirty = true;
         let kind = "error";
         let finalUrl = "";
+        let probeStatus = 0;
+        const pT0 = Date.now();
         try {
           const pr = await fetchTimeout("/checkout", { cache: "no-store", credentials: "same-origin" }, 8000);
+          probeStatus = pr.status || 0;
           finalUrl = pr.url || "";
           const ptxt = await pr.text().catch(() => "");
-          kind = classifyPreloadProbe(finalUrl, pr.status, ptxt);
+          kind = classifyPreloadProbe(finalUrl, probeStatus, ptxt);
         } catch (e) {}
+        recordFlight("preload_probe", { n, kind, status: probeStatus, ms: Date.now() - pT0, url: finalUrl.slice(0, 100) });
 
         if (!STATE.preloadActive || gen !== STATE.preloadGen) {
           await clearCartVerified(2);
@@ -2507,6 +2576,14 @@
     }
 
     log("입력 완료", "ok");
+    recordFlight("checkout_filled", {
+      elapsedMs: Date.now() - chkStart,
+      zone: findShip("zone")?.value || "",
+      payMethod: document.getElementById("payment-tiles-PAYPAL_EXPRESS")?.checked ? "paypal" : (document.getElementById("payment-tiles-creditCards")?.checked ? "card" : "other"),
+      shipOk: !!shipOk,
+      autoSubmit: !!CFG.autoSubmit,
+      alerts: [...document.querySelectorAll('[role="alert"]')].filter((a) => a.offsetParent !== null).map((a) => a.innerText.trim().slice(0, 100)).filter(Boolean).slice(0, 4),
+    });
     beep(1);
     if (!CFG.autoSubmit) {
       try { sessionStorage.removeItem("cop.onceAutoSubmit"); } catch (e) {}
@@ -2527,6 +2604,7 @@
     }
     if (MARKET === "US" && document.getElementById("payment-tiles-PAYPAL_EXPRESS")?.checked) {
       const okPaypal = await clickPaypalViaFrame();
+      recordFlight("paypal_click", { ok: !!okPaypal, elapsedMs: Date.now() - chkStart });
       log(okPaypal ? "PayPal 결제창 열림" : "PayPal 결제 버튼 못 찾음 — 하단 버튼 직접 클릭", okPaypal ? "q" : "err");
       beep(3);
       tgSend(okPaypal ? `[${MARKET}] PayPal 결제창 열림 — 승인 대기` : `[${MARKET}] PayPal 버튼 자동클릭 실패 — 수동 클릭 필요`);
@@ -2711,12 +2789,14 @@
 
   // Safe Preload 팝업 탭은 절대 runCheckoutFill()/자동결제로 들어가지 않고 전용 핸들러로 격리
   if (isPreloadTab()) {
+    recordFlight("page_boot", { preloadTab: true, search: location.search.slice(0, 80) });
     try { sessionStorage.setItem(PRELOAD_KEY, "1"); } catch (e) {}
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bootPreloadTab);
     else bootPreloadTab();
     return;
   }
 
+  recordFlight("page_boot", { preloadTab: false, search: location.search.slice(0, 80) });
   // Shopify Checkout One 이 DOMContentLoaded 전에 URL 해시를 정리할 수 있으므로 document-start 에서 즉시 파싱
   const fromPanel = configFromHash();
 
