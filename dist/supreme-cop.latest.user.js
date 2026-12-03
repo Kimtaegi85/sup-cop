@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Supreme Drop Cop (KR/US)
 // @namespace    aside.supreme.cop
-// @version      4.9.3
+// @version      4.9.4
 // @description  슈프림 드랍 감지 -> 사이즈 선택 -> 카트 담기 -> 체크아웃 자동입력 (KR Global-e / US Shopify)
 // @match        https://shop.supreme.com/*
 // @match        https://us.supreme.com/*
@@ -139,6 +139,11 @@
     pollTimer: null,
     pollGen: 0,
     cdTimer: null,
+    preloadActive: false,
+    preloadGen: 0,
+    preloadDirty: false,
+    preloadPassed: false,
+    preloadPop: null,
     logLines: [],
   };
   const BOOT_TS = Date.now();
@@ -242,11 +247,13 @@
                     hasAvail: typeof v.available === "boolean",
                   }))
                 : [];
+              const rawPrice = p.price != null ? +p.price : (p.variants && p.variants[0] && p.variants[0].price != null ? +p.variants[0].price : NaN);
               products.push({
                 handle: String(p.handle),
                 title: String(p.title || "").replace(/\s+/g, " ").trim(),
                 color: String(p.color || "").trim(),
                 style: String(p.style || ""),
+                price: Number.isFinite(rawPrice) ? Math.round(rawPrice / 100) : 0,
                 available: !!p.available || variants.some((v) => v.available),
                 variants,
               });
@@ -373,6 +380,14 @@
 
   async function pollOnce() {
     if (!STATE.armed || STATE.busy) return;
+    if (STATE.preloadDirty && !STATE.preloadActive) {
+      const drop = typeof nextDropUtc === "function" ? nextDropUtc() : 0;
+      const rem = drop - Date.now();
+      if (drop > 0 && rem > 0 && rem <= 18000) {
+        STATE.preloadDirty = false;
+        clearCartVerified(2).then((c) => log(c.ok ? "T-18초 안전장치: 미정리 선풀이 더미 장바구니 비움" : "T-18초 장바구니 확인 필요", c.ok ? "ok" : "warn"));
+      }
+    }
     if (Date.now() < STATE.queueUntil) return;
 
     const r = await readCatalog();
@@ -1368,13 +1383,14 @@
         </div>
         <div class="row" style="margin-top:0">
           <button id="cop-arm" type="button" class="arm">ARM</button>
+          <button id="cop-preload-btn" type="button" title="00:57:30~00:59:10 체크포인트 선풀이 (더미 ATC → /checkpoint 감시 → 통과 즉시 자동 장바구니 비우기)">⚡ 선풀이</button>
           <button id="cop-preflight" type="button">사전점검</button>
-          <button id="cop-test" type="button">리허설</button>
         </div>
         <div class="row">
+          <button id="cop-test" type="button">리허설</button>
           <button id="cop-auto" type="button">자동제출 OFF</button>
           <button id="cop-autoarm" type="button">예약 OFF</button>
-          <button id="cop-edit-toggle" type="button">설정 편집 ▾</button>
+          <button id="cop-edit-toggle" type="button">설정 ▾</button>
         </div>
         <div id="cop-edit-wrap">
           <label>타깃 ("키워드;핸들;사이즈")</label>
@@ -1515,6 +1531,8 @@
     };
     el.querySelector("#cop-arm").onclick = () => (STATE.armed ? disarm() : arm());
     syncArmBtn();
+    el.querySelector("#cop-preload-btn").onclick = () => toggleSafePreload();
+    syncPreloadBtn();
     el.querySelector("#cop-preflight").onclick = () => runPreflight();
     el.querySelector("#cop-auto").onclick = () => {
       CFG.autoSubmit = !CFG.autoSubmit; saveCfg();
@@ -1532,7 +1550,7 @@
       const wrap = el.querySelector("#cop-edit-wrap");
       const open = wrap.style.display === "block";
       wrap.style.display = open ? "none" : "block";
-      el.querySelector("#cop-edit-toggle").textContent = open ? "설정 편집 ▾" : "설정 편집 ▴";
+      el.querySelector("#cop-edit-toggle").textContent = open ? "설정 ▾" : "설정 ▴";
     };
     el.querySelector("#cop-min").onclick = () => {
       const bd = el.querySelector(".bd");
@@ -1581,6 +1599,331 @@
       return;
     }
     log("재고 있는 상품을 못 찾음", "err");
+  }
+
+  /* safe-preload */
+  const PRELOAD_WIN_NAME = "cop-preload-win";
+  const PRELOAD_KEY = "cop.preloadMode";
+  const PRELOAD_SAW_KEY = "cop.preloadSawCp";
+
+  function isPreloadTab(loc, winName, sess) {
+    try {
+      const l = loc || (typeof location !== "undefined" ? location : null);
+      const wn = winName != null ? winName : (typeof window !== "undefined" ? window.name : "");
+      const ss = sess || (typeof sessionStorage !== "undefined" ? sessionStorage : null);
+      if (l && l.hash && String(l.hash).includes("cop-preload=1")) return true;
+      if (wn === PRELOAD_WIN_NAME) return true;
+      if (ss && ss.getItem(PRELOAD_KEY) === "1") return true;
+    } catch (e) {}
+    return false;
+  }
+
+  function pickDummyVariant(products, targets) {
+    const tgs = Array.isArray(targets) ? targets : [];
+    const cands = [];
+    for (const p of products || []) {
+      if (!p || !Array.isArray(p.variants)) continue;
+      if (tgs.some((tg) => productMatchesTarget(p, tg))) continue;
+      const v = p.variants.find((x) => x && x.available && x.id);
+      if (!v) continue;
+      const rawP = typeof p.price === "number" && p.price > 0 ? p.price : 999999;
+      cands.push({ title: p.title || p.handle || "dummy", color: p.color || "", vid: String(v.id), sizeTitle: v.title || "", price: rawP });
+    }
+    cands.sort((a, b) => a.price - b.price);
+    return cands[0] || null;
+  }
+
+  function classifyPreloadProbe(finalUrl, status, html) {
+    const u = String(finalUrl || "");
+    const head = String(html || "").slice(0, 12000);
+    if (/\/(checkpoint|challenge)(\/|$|\?)/i.test(u) ||
+        /hcaptcha\.com|shopify-challenge|form[^>]+action="[^"]*\/checkpoint/i.test(head)) {
+      return "checkpoint";
+    }
+    if (/\/throttle\//i.test(u) || looksQueued(status, head)) return "queue";
+    if (/\/checkouts\//i.test(u) && status >= 200 && status < 400) return "checkout_open";
+    return "error";
+  }
+
+  async function clearCartVerified(maxTries) {
+    const n = maxTries || 3;
+    let lastCount = -1;
+    for (let i = 0; i < n; i++) {
+      try {
+        await fetchTimeout("/cart/clear.js", { method: "POST", credentials: "same-origin" }, 6000);
+        const cr = await fetchTimeout("/cart.js?t=" + Date.now(), { cache: "no-store", credentials: "same-origin" }, 5000);
+        if (cr.ok) {
+          const cj = await cr.json().catch(() => ({}));
+          lastCount = typeof cj.item_count === "number" ? cj.item_count : -1;
+          if (lastCount === 0) return { ok: true, count: 0 };
+        }
+      } catch (e) {}
+      await sleep(300);
+    }
+    return { ok: false, count: lastCount };
+  }
+
+  function syncPreloadBtn() {
+    const b = document.getElementById("cop-preload-btn");
+    if (!b) return;
+    if (STATE.preloadActive) {
+      b.textContent = "선풀이 중지";
+      b.className = "on";
+    } else if (STATE.preloadPassed) {
+      b.textContent = "선풀이 ✓";
+      b.className = "on";
+    } else {
+      b.textContent = "⚡ 선풀이";
+      b.className = "";
+    }
+  }
+
+  function setPreloadPopupStatus(pop, title, detail, color) {
+    try {
+      if (!pop || pop.closed) return;
+      const d = pop.document;
+      if (!d || !d.body) return;
+      let box = d.getElementById("cop-pl-box");
+      if (!box) {
+        d.title = "SUP-COP 체크포인트 선풀이 대기";
+        d.body.style.cssText = "margin:0;background:#0b0c0f;color:#e6e8ee;font:14px/1.6 -apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;box-sizing:border-box";
+        box = d.createElement("div");
+        box.id = "cop-pl-box";
+        box.style.cssText = "max-width:560px;width:100%;background:#14171f;border:1px solid #2b3040;border-radius:12px;padding:22px 24px";
+        const h = d.createElement("div"); h.id = "cop-pl-h"; h.style.cssText = "font-size:16px;font-weight:700;margin-bottom:8px";
+        const p = d.createElement("div"); p.id = "cop-pl-p"; p.style.cssText = "color:#9aa3b2;font-size:13px";
+        box.append(h, p);
+        d.body.textContent = "";
+        d.body.appendChild(box);
+      }
+      const hEl = d.getElementById("cop-pl-h");
+      const pEl = d.getElementById("cop-pl-p");
+      if (hEl) { hEl.textContent = title; hEl.style.color = color || "#f59e0b"; }
+      if (pEl) pEl.textContent = detail;
+    } catch (e) {}
+  }
+
+  async function stopSafePreload(reason, keepDirty) {
+    STATE.preloadActive = false;
+    STATE.preloadGen += 1;
+    syncPreloadBtn();
+    if (reason) log(reason, "q");
+    if (!keepDirty && STATE.preloadDirty) {
+      const c = await clearCartVerified(2);
+      STATE.preloadDirty = !c.ok;
+      log(c.ok ? "선풀이 종료 — 더미 장바구니 비우기 확인 (0개)" : `선풀이 종료 — 장바구니 비우기 재확인 필요 (${c.count})`, c.ok ? "ok" : "err");
+    }
+    try {
+      if (STATE.preloadPop && !STATE.preloadPop.closed && STATE.preloadPop.location.href === "about:blank") {
+        setPreloadPopupStatus(STATE.preloadPop, "선풀이 감시 종료", reason || "중지됨 — 이 창을 닫으셔도 됩니다.", "#94a3b8");
+      }
+    } catch (e) {}
+  }
+
+  async function toggleSafePreload() {
+    if (STATE.preloadActive) {
+      await stopSafePreload("선풀이 수동 중지");
+      return;
+    }
+    const dropAt = typeof nextDropUtc === "function" ? nextDropUtc() : 0;
+    const remInit = dropAt - Date.now();
+    if (dropAt > 0 && remInit > 0 && remInit <= 25000) {
+      log("드랍 25초 이내 — 장바구니 보호를 위해 선풀이를 시작하지 않음", "warn");
+      return;
+    }
+    const pop = window.open("", PRELOAD_WIN_NAME, "popup,width=980,height=820,left=120,top=60");
+    if (!pop) {
+      log("선풀이 팝업이 차단되었습니다 — 팝업 허용 후 다시 클릭하세요", "err");
+      return;
+    }
+    STATE.preloadPop = pop;
+    STATE.preloadActive = true;
+    STATE.preloadPassed = false;
+    const gen = ++STATE.preloadGen;
+    syncPreloadBtn();
+    setPreloadPopupStatus(pop, "⚡ 체크포인트 선풀이 준비 중…", "재고 있는 저가 더미 상품을 찾고 있습니다. 절대로 자동결제하지 않습니다.", "#60a5fa");
+    log("=== Safe Preload 시작 (체크포인트 감시 · 최대 15회 · T-25초 자동종료) ===", "q");
+
+    const cat = await readCatalog();
+    if (!STATE.preloadActive || gen !== STATE.preloadGen) return;
+    const dummy = cat.hasCatalog ? pickDummyVariant(cat.products, CFG.targets) : null;
+    if (!dummy) {
+      await stopSafePreload("선풀이 실패: 타깃 외 재고 있는 더미 상품을 못 찾음");
+      return;
+    }
+    log(`선풀이 더미 선택: ${dummy.title} (${dummy.sizeTitle || dummy.vid})`, "q");
+
+    const maxProbes = 15;
+    for (let n = 1; n <= maxProbes; n++) {
+      if (!STATE.preloadActive || gen !== STATE.preloadGen) return;
+      if (pop.closed) {
+        await stopSafePreload("선풀이 팝업이 닫혀 감시 종료");
+        return;
+      }
+      const rem = dropAt > 0 ? dropAt - Date.now() : 999999;
+      if (dropAt > 0 && rem > 0 && rem <= 25000) {
+        await stopSafePreload("드랍 T-25초 도달 — 선풀이 자동 종료 (장바구니 0 보장)");
+        return;
+      }
+
+      setPreloadPopupStatus(pop, `🔍 체크포인트 확인 중… (#${n}/${maxProbes})`, "더미 1개 임시 담기 → /checkout 프로브 → 미오픈 시 즉시 장바구니 비움", "#f59e0b");
+      let addOk = false;
+      try {
+        const ar = await fetchTimeout("/cart/add.js", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ items: [{ id: Number(dummy.vid), quantity: 1 }] }),
+        }, 7000);
+        addOk = ar.ok;
+      } catch (e) {}
+      if (!addOk) {
+        log(`선풀이 #${n} 더미 담기 실패 — 10초 후 재시도`, "warn");
+      } else {
+        STATE.preloadDirty = true;
+        let kind = "error";
+        let finalUrl = "";
+        try {
+          const pr = await fetchTimeout("/checkout", { cache: "no-store", credentials: "same-origin" }, 8000);
+          finalUrl = pr.url || "";
+          const ptxt = await pr.text().catch(() => "");
+          kind = classifyPreloadProbe(finalUrl, pr.status, ptxt);
+        } catch (e) {}
+
+        if (!STATE.preloadActive || gen !== STATE.preloadGen) {
+          await clearCartVerified(2);
+          STATE.preloadDirty = false;
+          return;
+        }
+        if (kind === "checkpoint" || kind === "queue") {
+          const navUrl = location.origin + "/checkout#cop-preload=1";
+          log(`⚡ #${n} ${kind === "checkpoint" ? "체크포인트" : "대기열"} 열림! 팝업에서 통과 시 자동 장바구니 비움`, "ok");
+          beep(3);
+          STATE.preloadActive = false;
+          syncPreloadBtn();
+          try { pop.location.href = navUrl; pop.focus(); } catch (e) {}
+          return;
+        }
+        // 체크포인트 아직 미오픈 또는 오류 -> 즉시 장바구니 비우고 0개 보장
+        const clr = await clearCartVerified(2);
+        STATE.preloadDirty = !clr.ok;
+        const msg = kind === "checkout_open"
+          ? `#${n}/${maxProbes} 아직 체크포인트 미오픈 (장바구니 ${clr.ok ? "0 확인" : "주의"}) — 10초 후 재확인`
+          : `#${n}/${maxProbes} 체크아웃 프로브 오류 (장바구니 ${clr.ok ? "0 확인" : "주의"}) — 10초 후 재확인`;
+        log("선풀이 " + msg, kind === "checkout_open" ? "q" : "warn");
+        setPreloadPopupStatus(pop, `⏳ 체크포인트 대기 중 (#${n}/${maxProbes})`, msg + " · 열리면 이 창에 바로 hCaptcha가 뜹니다.", "#94a3b8");
+      }
+
+      // 10초 대기 (500ms 단위로 중지/팝업닫힘/T-25초 체크)
+      for (let t = 0; t < 20; t++) {
+        await sleep(500);
+        if (!STATE.preloadActive || gen !== STATE.preloadGen) return;
+        if (pop.closed) { await stopSafePreload("선풀이 팝업이 닫혀 감시 종료"); return; }
+        if (dropAt > 0) {
+          const r2 = dropAt - Date.now();
+          if (r2 > 0 && r2 <= 25000) { await stopSafePreload("드랍 T-25초 도달 — 선풀이 자동 종료"); return; }
+        }
+      }
+    }
+    await stopSafePreload("선풀이 최대 확인 횟수(15회) 완료 — 장바구니 0 확인됨");
+  }
+
+  function renderPreloadBanner(bg, text, showClearBtn) {
+    let bar = document.getElementById("cop-preload-bar");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "cop-preload-bar";
+      bar.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:2147483647;padding:12px 16px;font:700 13px/1.45 -apple-system,BlinkMacSystemFont,sans-serif;color:#fff;text-align:center;box-shadow:0 4px 18px rgba(0,0,0,.45)";
+      document.body.appendChild(bar);
+    }
+    bar.style.background = bg;
+    bar.textContent = text;
+    if (showClearBtn) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = "지금 장바구니 비우기";
+      btn.style.cssText = "margin-left:12px;padding:4px 10px;border:0;border-radius:6px;background:#fff;color:#111;font-weight:700;cursor:pointer";
+      btn.onclick = async () => {
+        btn.disabled = true;
+        btn.textContent = "비우는 중…";
+        const r = await clearCartVerified(3);
+        if (r.ok) renderPreloadBanner("#059669", "✅ 더미 장바구니 비우기 완료 (item_count=0)! 이 창을 닫고 ARM 탭 대기하세요", false);
+        else { btn.disabled = false; btn.textContent = "재시도 (" + r.count + "개)"; }
+      };
+      bar.appendChild(btn);
+    }
+  }
+
+  async function bootPreloadTab() {
+    if (isRawJsonPage()) return;
+    const p = location.pathname;
+    if (/^\/(checkpoint|challenge)(\/|$)/.test(p) || hasCaptcha()) {
+      try { sessionStorage.setItem(PRELOAD_SAW_KEY, "1"); } catch (e) {}
+      renderPreloadBanner("#d97706", "⚡ 선풀이 체크포인트 열림! 지금 hCaptcha 통과하면 자동으로 더미 장바구니를 비웁니다 (자동결제 안 함)", false);
+      beep(3);
+      try { window.focus(); } catch (e) {}
+      document.title = "⚡ 선풀이 CAPTCHA!";
+      if (p.startsWith("/checkouts/")) {
+        const ok = await waitUntil(() => !hasCaptcha(), 180000, 300);
+        if (ok && !hasCaptcha()) return bootPreloadTab();
+      }
+      return;
+    }
+    if (p.startsWith("/throttle/")) {
+      try { sessionStorage.setItem(PRELOAD_SAW_KEY, "1"); } catch (e) {}
+      renderPreloadBanner("#2563eb", "⏳ 선풀이 대기열 통과 중… 새로고침 금지! 통과 즉시 더미 장바구니를 자동으로 비웁니다", false);
+      document.title = "⏳ 선풀이 대기열";
+      return;
+    }
+    if (p.startsWith("/checkouts/")) {
+      renderPreloadBanner("#334155", "🔄 선풀이 통과 감지 — 더미 장바구니 자동 비우는 중… (결제 안 함)", false);
+      let sawCp = false;
+      try { sawCp = sessionStorage.getItem(PRELOAD_SAW_KEY) === "1"; } catch (e) {}
+      const clr = await clearCartVerified(3);
+      try {
+        sessionStorage.removeItem(PRELOAD_KEY);
+        sessionStorage.removeItem(PRELOAD_SAW_KEY);
+        window.name = "";
+      } catch (e) {}
+      try {
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage({ __cop: "cop-preload-done", cleared: clr.ok, count: clr.count, sawCp }, location.origin);
+        }
+      } catch (e) {}
+      if (clr.ok) {
+        const msg = sawCp
+          ? "✅ 체크포인트 선풀이 통과 + 더미 장바구니 비우기 완료 (item_count=0)! 이 창을 닫고 ARM 탭에서 01:00 대기하세요"
+          : "ℹ️ 체크포인트 없이 통과 + 더미 장바구니 비우기 완료 (item_count=0)! 이 창을 닫으세요";
+        renderPreloadBanner("#059669", msg, false);
+        document.title = "✅ 선풀이 완료 (장바구니 0)";
+        beep(2);
+      } else {
+        renderPreloadBanner("#dc2626", `⚠️ 더미 장바구니 비우기 실패 (남은 수량: ${clr.count}) — 아래 버튼으로 즉시 비우세요!`, true);
+        document.title = "⚠️ 장바구니 비우기 필요";
+      }
+      return;
+    }
+    renderPreloadBanner("#334155", "선풀이 팝업 대기 중…", false);
+  }
+
+  // 선풀이 팝업 완료 통지 수신 (스토어프론트 탭)
+  if (typeof window !== "undefined") {
+    window.addEventListener("message", (ev) => {
+      if (ev.origin !== location.origin) return;
+      const d = ev.data;
+      if (!d || d.__cop !== "cop-preload-done") return;
+      STATE.preloadActive = false;
+      STATE.preloadDirty = !d.cleared;
+      STATE.preloadPassed = !!(d.cleared && d.sawCp);
+      syncPreloadBtn();
+      if (d.cleared) {
+        log(d.sawCp
+          ? "✅ 체크포인트 선풀이 통과 + 더미 장바구니 0 확인! 01:00 ARM 대기"
+          : "ℹ️ 선풀이 체크아웃 통과 + 더미 장바구니 0 확인", "ok");
+      } else {
+        log(`⚠️ 선풀이 더미 장바구니 비우기 실패 (${d.count}) — 수동 확인 필요`, "err");
+      }
+    });
   }
 
   /* ---------------- 5. 체크아웃 자동 입력 ---------------- */
@@ -2273,6 +2616,14 @@
 
   // /meta.json, /cart.js 등 순수 JSON 엔드포인트에는 HUD 나 봇을 주입하지 않음
   if (isRawJsonPage()) return;
+
+  // Safe Preload 팝업 탭은 절대 runCheckoutFill()/자동결제로 들어가지 않고 전용 핸들러로 격리
+  if (isPreloadTab()) {
+    try { sessionStorage.setItem(PRELOAD_KEY, "1"); } catch (e) {}
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bootPreloadTab);
+    else bootPreloadTab();
+    return;
+  }
 
   // Shopify Checkout One 이 DOMContentLoaded 전에 URL 해시를 정리할 수 있으므로 document-start 에서 즉시 파싱
   const fromPanel = configFromHash();

@@ -270,7 +270,7 @@ for (const reqId of ["mKR", "mUS", "geo", "pollStat", "btnLock", "btnScript", "s
 }
 
 // 15. supreme-cop.latest.user.js v4.9.3: syncOnly/checkout 가드 + 원격 6초 self-disarm 방지 + captcha 복귀/5분대기 + single-submit + preload 기본 off + address2/nextDropUtc
-assert.match(us, /@version\s+4\.9\.3/);
+assert.match(us, /@version\s+4\.9\.4/);
 assert.match(us, /preload:\s*false/);
 assert.match(us, /cfgVer:\s*5/);
 assert.match(us, /function notifyCaptcha\(/);
@@ -534,4 +534,39 @@ assert.equal(evalPac("https://www.paypal.com/signin", "www.paypal.com"), "DIRECT
 assert.match(bgSrc, /chrome\.webRequest\.onAuthRequired\.addListener/);
 assert.match(bgSrc, /if \(n > 2\)/, "HTTP 407 무한 재시도 루프 가드 필수");
 
-console.log(`selftest ok (${cases.length} target cases, ${sizePairs.length} sizes, delayFor, myState, timing, boot/migrations, US checkout/PayPal/shipping/helper v2.8/syncOnly/remote-eval/captcha/ext-auth/preflight/security/EU-auto guards, panel syntax)`);
+// 18. Safe Preload (v4.9.4 체크포인트 선풀이: 더미 선택, 프로브 분류, 팝업 탭 격리, 결제차단 가드)
+const plFns = build(
+  us,
+  /\/\* safe-preload \*\/[\s\S]*?function classifyPreloadProbe[\s\S]*?\n  \}\n/,
+  "{ PRELOAD_WIN_NAME, PRELOAD_KEY, isPreloadTab, pickDummyVariant, classifyPreloadProbe }",
+  ["productMatchesTarget", "looksQueued"]
+)(
+  (p, tg) => {
+    const t = ((p.title || "") + " " + (p.color || "")).toLowerCase();
+    return (tg.kw || []).every((k) => t.includes(k.toLowerCase()));
+  },
+  (st, tx) => st === 429 || st === 503 || /in the queue|high traffic/i.test(tx)
+);
+const plProds = [
+  { title: "Washed Box Logo Hooded Sweatshirt", color: "White", price: 168, variants: [{ id: "100", title: "L", available: true }] },
+  { title: "Expensive Jacket", color: "Black", price: 398, variants: [{ id: "200", title: "L", available: true }] },
+  { title: "Hanes Crew Socks", color: "White", price: 24, variants: [{ id: "300", title: "OS", available: true }] },
+  { title: "OOS Sticker", color: "Red", price: 5, variants: [{ id: "400", title: "OS", available: false }] },
+];
+const dummyPick = plFns.pickDummyVariant(plProds, [{ kw: ["box", "logo", "hooded"] }]);
+assert.equal(dummyPick.vid, "300", "타깃·품절 제외 후 최저가 재고 상품 선택 필수");
+assert.equal(plFns.classifyPreloadProbe("https://us.supreme.com/checkpoint?return_to=%2Fcheckout", 200, ""), "checkpoint");
+assert.equal(plFns.classifyPreloadProbe("https://us.supreme.com/checkouts/cn/abc", 200, '<iframe src="https://hcaptcha.com/x">'), "checkpoint");
+assert.equal(plFns.classifyPreloadProbe("https://us.supreme.com/throttle/queue", 200, ""), "queue");
+assert.equal(plFns.classifyPreloadProbe("https://us.supreme.com/checkouts/cn/abc", 200, "<html>ok</html>"), "checkout_open");
+assert.equal(plFns.classifyPreloadProbe("https://us.supreme.com/checkouts/cn/abc", 500, ""), "error");
+assert.equal(plFns.isPreloadTab({ hash: "#cop-preload=1" }, "", { getItem: () => null }), true);
+assert.equal(plFns.isPreloadTab({ hash: "" }, "cop-preload-win", { getItem: () => null }), true);
+assert.equal(plFns.isPreloadTab({ hash: "" }, "", { getItem: (k) => (k === "cop.preloadMode" ? "1" : null) }), true);
+assert.equal(plFns.isPreloadTab({ hash: "" }, "", { getItem: () => null }), false);
+assert.ok(
+  us.indexOf("if (isPreloadTab())") > 0 && us.indexOf("if (isPreloadTab())") < us.indexOf('if (location.pathname.startsWith("/checkouts/"))'),
+  "Safe Preload 팝업은 /checkouts/ 자동결제 라우트보다 앞에서 격리되어야 함"
+);
+
+console.log(`selftest ok (${cases.length} target cases, ${sizePairs.length} sizes, delayFor, myState, timing, boot/migrations, US checkout/PayPal/shipping/helper v2.8/syncOnly/remote-eval/captcha/ext-auth/preflight/security/EU-auto/safe-preload guards, panel syntax)`);
