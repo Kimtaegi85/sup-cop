@@ -692,6 +692,12 @@ function safeUrl(u){
   if (s.startsWith("//")) return "https:" + s;
   return /^https?:\/\//i.test(s) ? s : "";
 }
+function thumbUrl(u){
+  const s = safeUrl(u);
+  if (!s) return "";
+  if (/\/cdn\/shop\/files\//i.test(s) && !/[?&]width=/i.test(s)) return s + (s.includes("?") ? "&" : "?") + "width=240";
+  return s;
+}
 
 function log(msg, cls){
   const d = document.createElement("div");
@@ -1939,7 +1945,7 @@ function buildCard(key, group){
   const cur = group.find(i => i.handle === pick.h) || group[0];
   const d = document.createElement("div"); d.className = "card";
   const im = document.createElement("img"); im.loading = "lazy";
-  const imgUrl = safeUrl(cur.img);
+  const imgUrl = thumbUrl(cur.img);
   if (imgUrl) im.src = imgUrl;
   im.alt = cur.title;
   const bd = document.createElement("div"); bd.className = "bd";
@@ -2423,6 +2429,10 @@ async function setMarket(m){
   loadForm(); stopAuto(); stopWatch(); render();
   if (m === "US" && S.euDrop && document.getElementById("chkAutoEu")?.checked) syncEuTargets({ onlyIfFresh: true });
   await detectGeo();
+  if (m === "US") {
+    setMutedMsg(document.getElementById("items"), "US 프록시 절약: 스토어 전체 목록은 자동 로드 안 함 (필요할 때만 위 '새로고침' 클릭)");
+    return;
+  }
   setMutedMsg(document.getElementById("items"), "불러오는 중…");
   await loadList("full");
 }
