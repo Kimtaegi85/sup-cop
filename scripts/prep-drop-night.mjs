@@ -109,7 +109,7 @@ const bestMob = mobResults
 
 const resiCands = [];
 const primaryGw = cfg.residential.fallbackGateway || "v2us.proxyempire.io";
-const v2usCount = DRY_RUN ? 2 : 5;
+const v2usCount = DRY_RUN ? 2 : 7;
 for (let i = 0; i < v2usCount; i++) {
   const res = benchOne(buildLine(cfg.residential, primaryGw, ttl));
   log("Resi-US#" + (i + 1) + ": " + res.summary);

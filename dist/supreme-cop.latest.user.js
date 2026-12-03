@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Supreme Drop Cop (KR/US)
 // @namespace    aside.supreme.cop
-// @version      4.9.6
+// @version      4.9.7
 // @description  슈프림 드랍 감지 -> 사이즈 선택 -> 카트 담기 -> 체크아웃 자동입력 (KR Global-e / US Shopify)
 // @match        https://shop.supreme.com/*
 // @match        https://us.supreme.com/*
@@ -62,7 +62,7 @@
       phone: "",
     },
     payment: {
-      usMethod: "card", // "card" (US 카드 직결 ~2초) | "paypal" (PayPal 원터치 ~7초)
+      usMethod: "paypal", // "paypal" (PayPal 원터치 · AVS 안전 기본값) | "card" (US 카드 직결)
       number: "",
       exp: "",          // MM/YY
       cvv: "",
@@ -2018,18 +2018,20 @@
       const frames = [...document.querySelectorAll('iframe[src*="checkout.pci.shopifyinc.com"]')];
       const jobs = [];
       for (const f of frames) {
+        const rect = f.getBoundingClientRect ? f.getBoundingClientRect() : { width: 1, height: 1 };
+        if (rect.width === 0 && rect.height === 0) continue; // 숨은 issue_number/issue_date 등 0x0 iframe 제외
         const src = f.src || "";
         let field = null, val = null;
-        if (src.includes("number-ltr")) { field = "number"; val = CFG.payment.number; }
-        else if (src.includes("expiry-ltr")) { field = "expiry"; val = CFG.payment.exp; }
-        else if (src.includes("verification_value-ltr")) { field = "verification_value"; val = CFG.payment.cvv; }
-        else if (src.includes("name-ltr")) { field = "name"; val = CFG.payment.nameOnCard; }
+        if (src.includes("/number-ltr")) { field = "number"; val = CFG.payment.number; }
+        else if (src.includes("/expiry-ltr")) { field = "expiry"; val = CFG.payment.exp; }
+        else if (src.includes("/verification_value-ltr")) { field = "verification_value"; val = CFG.payment.cvv; }
+        else if (src.includes("/name-ltr")) { field = "name"; val = CFG.payment.nameOnCard; }
         if (field && val) jobs.push({ f, field, val });
       }
       return jobs;
     };
     const initial = collectJobs();
-    if (!initial.length) { log("카드 iframe 없음", "warn"); return; }
+    if (!initial.length) { log("카드 iframe 없음", "warn"); return false; }
 
     const acked = new Set();
     const onAck = (ev) => {
@@ -2039,6 +2041,7 @@
     };
     window.addEventListener("message", onAck);
     let lastCount = initial.length;
+    let allOk = false;
     try {
       for (let r = 0; r < n; r++) {
         const jobs = collectJobs();
@@ -2047,12 +2050,16 @@
           if (acked.has(j.field)) continue;
           try { j.f.contentWindow.postMessage({ __cop: true, value: j.val }, "https://checkout.pci.shopifyinc.com"); } catch (e) {}
         }
-        if (jobs.length && await waitUntil(() => jobs.every((j) => acked.has(j.field)), r < n - 1 ? 450 : 200, 60)) break;
+        if (jobs.length && await waitUntil(() => jobs.every((j) => acked.has(j.field)), r < n - 1 ? 450 : 200, 60)) {
+          allOk = true;
+          break;
+        }
       }
     } finally {
       window.removeEventListener("message", onAck);
     }
     log(`카드 정보 주입 (${acked.size}/${lastCount} 확인)`);
+    return allOk;
   }
 
   /* zone-select */
@@ -2376,8 +2383,14 @@
       if (p.postalCode) { await stick(() => findShip("postalCode"), p.postalCode); await fieldPause(); }
       if (p.city) { await stick(() => findShip("city"), p.city); await fieldPause(); }
       if (p.zone) {
-        const z = await waitFor(() => findShip("zone"), 2000);
-        if (z) { selectZone(z, p.zone); await sleep(100); await fieldPause(); }
+        for (let zi = 0; zi < 3; zi++) {
+          const z = await waitFor(() => findShip("zone"), 2000);
+          if (!z) break;
+          selectZone(z, p.zone);
+          await sleep(90);
+          if (zoneMatches(z, p.zone)) break;
+        }
+        await fieldPause();
       }
       if (p.address1) {
         let a1 = await waitFor(() => findShip("address1"), 3000);
@@ -2386,12 +2399,16 @@
             if (!document.contains(a1)) { a1 = findShip("address1"); if (!a1) break; }
             if (a1.value === p.address1) break;
             setNative(a1, p.address1, true);
-            await sleep(150);
+            await sleep(120);
           }
           await fieldPause();
         }
       }
       if (p.address2) await stick(() => findShip("address2"), p.address2, 2, 1000);
+      if (p.zone) {
+        const z2 = findShip("zone");
+        if (z2 && !zoneMatches(z2, p.zone)) { selectZone(z2, p.zone); await sleep(80); }
+      }
     };
     await fillAddr();
 
@@ -2448,8 +2465,15 @@
     })();
     const consentP = tickConsents();
     const shipP = pickShipping();
-    const [, , , shipOk] = await Promise.all([cardP, extraP, consentP, shipP]);
+    const [cardAckOk, , , shipOk] = await Promise.all([cardP, extraP, consentP, shipP]);
     if (!shipOk) log("배송 옵션 확정 미확인 — 계속 진행", "warn");
+    if (p.zone) {
+      const zFinal = findShip("zone");
+      if (zFinal && !zoneMatches(zFinal, p.zone)) {
+        selectZone(zFinal, p.zone);
+        await sleep(150);
+      }
+    }
 
     if (MARKET === "KR" && isCardNow) {
       await Promise.all([
@@ -2494,7 +2518,7 @@
       }
       return; // PayPal 선택 시 메인 CTA 는 DOM 에서 사라지므로 숨은 Submit 버튼으로 넘어가지 않는다
     }
-    if (document.getElementById("payment-tiles-creditCards")?.checked) {
+    if (document.getElementById("payment-tiles-creditCards")?.checked && !cardAckOk) {
       await fillCardFrame(2);
     }
     const tSub = Date.now();
@@ -2625,7 +2649,7 @@
       if (!PARENT_ORIGIN_RE.test(ev.origin)) return;
       const d = ev.data;
       if (!d || !d.__cop) return;
-      const map = { "number-ltr": "number", "expiry-ltr": "expiry", "verification_value-ltr": "verification_value", "name-ltr": "name" };
+      const map = { "/number-ltr": "number", "/expiry-ltr": "expiry", "/verification_value-ltr": "verification_value", "/name-ltr": "name" };
       const url = location.href;
       const key = Object.keys(map).find((k) => url.includes(k));
       const id = key ? map[key] : null;

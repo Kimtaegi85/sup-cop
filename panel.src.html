@@ -508,8 +508,8 @@
         <div id="usPayMethodWrap">
           <label>US 결제 방식</label>
           <select id="usPayMethod">
-            <option value="card">카드 직결 (초고속 · ~2초, 국민 등 해외결제 카드)</option>
-            <option value="paypal">PayPal 원터치 (안전 · ~7초, 카드 AVS 거절 대비)</option>
+            <option value="paypal">PayPal 원터치 (추천 · AVS/3DS 안전)</option>
+            <option value="card">카드 직결 (초고속 ~2초 · 미국 통과 확인된 카드만)</option>
           </select>
         </div>
 
@@ -771,7 +771,7 @@ function loadForm(){
   const umWrap = document.getElementById("usPayMethodWrap");
   if (umWrap) umWrap.style.display = S.market === "US" ? "" : "none";
   const umSel = document.getElementById("usPayMethod");
-  if (umSel) umSel.value = p.usMethod || ((p.cardNumber || "").replace(/\s/g, "") ? "card" : "paypal");
+  if (umSel) umSel.value = p.usMethod || "paypal";
 
   const note = document.getElementById("payMarketNote");
   if (note) {
@@ -831,7 +831,7 @@ function profilePayload(){
 function paymentPayload(){
   const p = S.cfg.p[S.market] || {};
   const num = (p.cardNumber||"").replace(/\s/g,"");
-  return { usMethod: p.usMethod || (num ? "card" : "paypal"), number:num, exp:p.cardExp||"", cvv:p.cardCvv||"",
+  return { usMethod: p.usMethod || "paypal", number:num, exp:p.cardExp||"", cvv:p.cardCvv||"",
            nameOnCard:p.cardName||"", dob:p.dob||"", pin2:p.pin2||"", customsCode:p.customsCode||"" };
 }
 
