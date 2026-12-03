@@ -127,17 +127,26 @@ function applyProxy(cfg) {
       return;
     }
     if (on) {
-      chrome.proxy.settings.set({
-        scope: "regular",
-        value: { mode: "pac_script", pacScript: { data: buildPac(parsed) } },
-      }, () => {
-        if (chrome.runtime.lastError) {
-          setWebRtcProtection(false);
-          setBadge("ERR", "#f59e0b");
-        } else {
-          setWebRtcProtection(true);
-          setBadge("US", "#10b981");
-        }
+      // 동일 host:port 에서 새 -sid-/계정으로 교체 시 Chrome 의 구 Proxy-Auth/소켓 캐시를 강제 플러시하기 위해
+      // clear -> rev 주석 포함 set -> handlerBehaviorChanged 순서로 적용한다.
+      const pacData = `// rev ${Date.now()}\n` + buildPac(parsed);
+      chrome.proxy.settings.clear({ scope: "regular" }, () => {
+        void chrome.runtime.lastError;
+        chrome.proxy.settings.set({
+          scope: "regular",
+          value: { mode: "pac_script", pacScript: { data: pacData } },
+        }, () => {
+          if (chrome.runtime.lastError) {
+            setWebRtcProtection(false);
+            setBadge("ERR", "#f59e0b");
+          } else {
+            if (chrome.webRequest && chrome.webRequest.handlerBehaviorChanged) {
+              try { chrome.webRequest.handlerBehaviorChanged(); } catch {}
+            }
+            setWebRtcProtection(true);
+            setBadge("US", "#10b981");
+          }
+        });
       });
     } else {
       setWebRtcProtection(false);
