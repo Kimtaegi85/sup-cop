@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Supreme Drop Cop (KR/US)
 // @namespace    aside.supreme.cop
-// @version      4.9.7
+// @version      4.9.8
 // @description  슈프림 드랍 감지 -> 사이즈 선택 -> 카트 담기 -> 체크아웃 자동입력 (KR Global-e / US Shopify)
 // @match        https://shop.supreme.com/*
 // @match        https://us.supreme.com/*
@@ -149,6 +149,7 @@
     pollTimer: null,
     pollGen: 0,
     cdTimer: null,
+    autoArmTimer: null,
     preloadActive: false,
     preloadGen: 0,
     preloadDirty: false,
@@ -929,6 +930,8 @@
         if (typeof cfg.pollFastMs === "number") CFG.pollFastMs = cfg.pollFastMs;
         if (typeof cfg.rampAtMs === "number") CFG.rampAtMs = cfg.rampAtMs;
         if (typeof cfg.autoSubmit === "boolean" && !isCheckoutRoute) CFG.autoSubmit = cfg.autoSubmit;
+        if (typeof cfg.autoArm === "boolean" && !isCheckoutRoute) CFG.autoArm = cfg.autoArm;
+        if (typeof cfg.leadMs === "number" && cfg.leadMs >= 0 && !isCheckoutRoute) CFG.leadMs = cfg.leadMs;
         if (typeof cfg.remote === "boolean") CFG.remote = cfg.remote;
         if (!isCheckoutRoute) CFG.standby = !!cfg.standby; // 일반 ARM 시 이전 localStorage 의 standby:true 잔류 방지
         if (cfg.remoteUrl) CFG.remoteUrl = cfg.remoteUrl;
@@ -1056,6 +1059,7 @@
   }
 
   function autoArmLoop() {
+    if (STATE.autoArmTimer) { clearInterval(STATE.autoArmTimer); STATE.autoArmTimer = null; }
     if (!CFG.autoArm || !isCatalogRoute() || isBlockedOrCheckoutRoute()) return;
     const bodyTxt = document.body ? document.body.innerText.slice(0, 3000) : "";
     if (looksQueued(200, bodyTxt)) return;
@@ -1064,10 +1068,23 @@
     const ms = at - Date.now();
     if (ms <= 0 && ms > -3600e3) { log("드랍 시각 안 — 즉시 ARM"); arm(); return; }
     if (ms > 0 && ms < 25 * 3600e3) {
-      log(`자동 ARM 예약: ${new Date(at).toLocaleString("ko-KR")}`);
-      setTimeout(() => {
-        if (CFG.autoArm && isCatalogRoute() && !isBlockedOrCheckoutRoute()) arm();
-      }, ms);
+      log(`자동 ARM 예약: ${new Date(at).toLocaleString("ko-KR")}`, "ok");
+      // 단일 장기 setTimeout 대신 3초 벽시계 폴링으로 절전/백그라운드 드리프트 차단
+      STATE.autoArmTimer = setInterval(() => {
+        if (!CFG.autoArm || STATE.armed) {
+          clearInterval(STATE.autoArmTimer);
+          STATE.autoArmTimer = null;
+          return;
+        }
+        if (Date.now() >= at) {
+          clearInterval(STATE.autoArmTimer);
+          STATE.autoArmTimer = null;
+          if (isCatalogRoute() && !isBlockedOrCheckoutRoute()) {
+            log("예약 시각 도달 → 자동 ARM 시작", "ok");
+            arm();
+          }
+        }
+      }, 3000);
     }
   }
 

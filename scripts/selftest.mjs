@@ -275,7 +275,7 @@ for (const reqId of ["mKR", "mUS", "geo", "pollStat", "btnLock", "btnScript", "s
 }
 
 // 15. supreme-cop.latest.user.js v4.9.6: 극한 타이밍 + US 카드 직결/PayPal 선택 + syncOnly/checkout/captcha/safe-preload 가드
-assert.match(us, /@version\s+4\.9\.7/);
+assert.match(us, /@version\s+4\.9\.8/);
 assert.match(us, /preload:\s*false/);
 assert.match(us, /cfgVer:\s*6/);
 assert.match(us, /function wantsUsCard\(/);

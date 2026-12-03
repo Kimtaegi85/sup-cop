@@ -163,13 +163,13 @@ await pDash.evaluate((val) => {
   document.getElementById("list").value = val;
   document.getElementById("save").click();
 }, PROXY_TEXT);
-await pDash.waitForTimeout(800);
+await pDash.waitForTimeout(1500);
 const extSt = await pDash.evaluate(() => ({
   st: document.getElementById("st")?.textContent,
   msg: document.getElementById("msg")?.textContent,
 }));
 
-// 3b. 대시보드 열기 -> 잠금 해제 -> 북미(US) -> EU 갱신 -> Pre-Sync (syncOnly, ARM 절대 안 함)
+// 3b. 대시보드 열기 -> 잠금 해제 -> 북미(US) -> EU 갱신 -> Pre-Sync (syncOnly)
 await pDash.goto("https://kimtaegi85.github.io/sup-cop/?t=" + Date.now());
 await pDash.waitForTimeout(1000);
 if (await pDash.evaluate(() => !!document.getElementById("pw"))) {
@@ -187,20 +187,72 @@ await pDash.click("#btnPreSync", { label: "Pre-Sync US store cache" });
 await pDash.waitForFunction(() => [...document.querySelectorAll("#log > div")].some((d) => /스토어 캐시 동기화 완료 \\(US/.test(d.textContent)), undefined, { timeout: 15000 }).catch(() => {});
 await pDash.waitForTimeout(800);
 
-const summary = await pDash.evaluate(() => ({
-  build: document.getElementById("buildVerBadge")?.textContent?.trim(),
-  geo: document.getElementById("geo")?.textContent?.trim(),
-  eu: document.getElementById("euDropBadge")?.textContent?.trim(),
-  targets: (document.getElementById("targets")?.value || "").split("\\n").map((s) => s.trim()).filter(Boolean),
-  cards: [...document.querySelectorAll("#cop-cockpit .pf-card")].map((c) => c.id + ":" + (c.classList.contains("ok") ? "OK" : "WARN") + "(" + (c.querySelector(".pf-val")?.textContent?.trim() || "") + ")"),
+const dashOut = await pDash.evaluate(() => {
+  const cfg = JSON.parse(localStorage.getItem("cop.app.v1") || "{}");
+  const m = cfg.m?.US || {};
+  const pay = cfg.p?.US || {};
+  const d = cfg.delay || {};
+  const tgtLines = (document.getElementById("targets")?.value || "").split("\\n").map((s) => s.trim()).filter(Boolean);
+  const parseLine = (raw) => {
+    const g = raw.split(";");
+    const kw = (g[0] || "").split("|").map((s) => s.trim().toLowerCase()).filter(Boolean);
+    const handles = (g[1] || "").split("|").map((s) => s.trim()).filter(Boolean);
+    const sizes = (g[2] || "").split("|").map((s) => s.trim()).filter(Boolean);
+    return { kw, handles, exclude: [], sizes, qty: 1, anySize: !sizes.length };
+  };
+  const autoPayload = {
+    profile: { email: m.email, firstName: m.firstName, lastName: m.lastName, postalCode: m.postalCode, zone: m.zone, city: m.city, address1: m.address1, address2: m.address2 || "", phone: m.phone },
+    payment: { usMethod: pay.usMethod || "paypal", number: (pay.cardNumber || "").replace(/\\s/g, ""), exp: pay.cardExp || "", cvv: pay.cardCvv || "", nameOnCard: pay.cardName || "", dob: "", pin2: "", customsCode: "" },
+    targets: tgtLines.map(parseLine),
+    autoSubmit: true,
+    standby: true,
+    autoArm: true,
+    leadMs: 360000, // T-6분(00:54:00 KST) 자동 ARM
+    pollMs: d.pollSlow ?? 8000,
+    pollFastMs: d.pollFast ?? 1200,
+    atcDelayMs: d.atc ?? 120,
+    checkoutDelayMs: d.chk ?? 120,
+    atcDelayFastMs: d.atc ?? 120,
+    checkoutDelayFastMs: d.chk ?? 120,
+    minSubmitMs: d.minSubmit ?? 1800,
+    jitter: (d.jit ?? 20) / 100,
+  };
+  const bytes = new TextEncoder().encode(JSON.stringify(autoPayload));
+  let b = ""; bytes.forEach((x) => b += String.fromCharCode(x));
+  const autoHash = "#cop=" + btoa(b).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
+  return {
+    autoHash,
+    summary: {
+      build: document.getElementById("buildVerBadge")?.textContent?.trim(),
+      geo: document.getElementById("geo")?.textContent?.trim(),
+      eu: document.getElementById("euDropBadge")?.textContent?.trim(),
+      zone: m.zone,
+      zip: m.postalCode,
+      usMethod: pay.usMethod || "paypal",
+      targets: tgtLines,
+      cards: [...document.querySelectorAll("#cop-cockpit .pf-card")].map((c) => c.id + ":" + (c.classList.contains("ok") ? "OK" : "WARN") + "(" + (c.querySelector(".pf-val")?.textContent?.trim() || "") + ")"),
+    },
+  };
+});
+
+// 3c. PayPal 로그인 확인 탭 + 00:54 자동 ARM 예약된 us.supreme.com/pages/shop 탭 오픈
+const pPay = await task.newPage();
+await pPay.goto("https://www.paypal.com/signin", { waitUntil: "domcontentloaded", timeout: 20000 }).catch(() => {});
+await pPay.waitForTimeout(800);
+
+const pShop = await task.newPage();
+await pShop.goto("https://us.supreme.com/pages/shop" + dashOut.autoHash, { waitUntil: "domcontentloaded", timeout: 25000 }).catch(() => {});
+await pShop.waitForSelector("#cop-panel", { state: "visible", timeout: 15000 }).catch(() => {});
+await pShop.waitForTimeout(1000);
+const shopStatus = await pShop.evaluate(() => ({
+  url: location.pathname,
+  autoSubmitBtn: document.getElementById("cop-auto")?.textContent,
+  autoArmBtn: document.getElementById("cop-autoarm")?.textContent,
+  logs: [...document.querySelectorAll("#cop-log > div")].slice(-5).map((d) => d.textContent.trim()),
 }));
 
-// 3c. PayPal 로그인 탭 미리 열어두고 두 탭(대시보드 + PayPal) 모두 태기에게 넘김
-const pPay = await task.newPage();
-await pPay.goto("https://www.paypal.com/signin");
-await pPay.waitForTimeout(800);
-await task.finish({ keep: ["p1", pPay.label] });
-console.log(JSON.stringify({ extSt, summary }, null, 2));
+await task.finish({ keep: ["p1", pPay.label, pShop.label] });
+console.log(JSON.stringify({ extSt, summary: dashOut.summary, shopStatus }, null, 2));
 `;
 
 const egoBin = fs.existsSync("/Users/kimsmac/.local/bin/ego-browser")
@@ -210,7 +262,7 @@ const egoBin = fs.existsSync("/Users/kimsmac/.local/bin/ego-browser")
 const egoOut = execFileSync(egoBin, ["nodejs"], {
   input: egoScript,
   encoding: "utf8",
-  timeout: 60000,
+  timeout: 120000,
 });
 log("ego-browser 세팅 완료:\n" + egoOut.trim());
-log("남은 수동 3단계: ① 열린 PayPal 탭 로그인 → ② 대시보드 '2. 세션 확인' GREEN 확인 → ③ 00:54 ARM 클릭");
+log("자동 예약 완료 (00:54 자동 ARM) — 남은 수동 2단계: ① 00:50 PayPal 로그인 확인 → ② 00:57 ⚡ 선풀이 & 01:00 최종 승인");
